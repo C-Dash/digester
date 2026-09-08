@@ -8,8 +8,28 @@ cdash_objects.py alongside BatchDB, which meant db/repositories.py imported
 to be broken with a function-local import.
 """
 
+from pathlib import Path
+
 # Separator used to join cdash_media.filename_issues into one column.
 FILENAME_ISSUE_SEP = ", "
+
+PDF_SUFFIX = ".pdf"
+
+# A PDF is already a paginated document, so nesting it inside one — as page 3
+# of 5 — describes it wrongly. Raised by the scanner (a filename that claims a
+# document already holding another file) and by AssignmentService.
+PDF_SOLE_MEDIA_NOTE = "A PDF must be the only media file in its document."
+
+
+def is_pdf_filename(name: str) -> bool:
+    """True if this filename is a PDF.
+
+    The suffix, not cdash_media.format: format is a screening artefact
+    ("PDF/A-2B", plain "PDF", "Unreadable", None when the file could not be
+    identified at all), while the suffix is always present and is what every
+    other type test in the app switches on.
+    """
+    return Path(name).suffix.lower() == PDF_SUFFIX
 
 # The name-side note for a document that is indexed and placed but not yet
 # typed. Lives here rather than in services/scanning.py, which raises it,

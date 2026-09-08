@@ -19,7 +19,7 @@ from ..constants import DOC_TYPES
 class AssignDialog(QDialog):
     """Collect place ID, document type, and page-grouping choice."""
 
-    def __init__(self, count: int, parent=None):
+    def __init__(self, count: int, parent=None, has_pdf: bool = False):
         super().__init__(parent)
         self.setWindowTitle("Assign Metadata")
         self.setMinimumWidth(380)
@@ -43,8 +43,21 @@ class AssignDialog(QDialog):
         layout.addRow(QLabel("Grouping:"))
         self._multi  = QRadioButton("All files are pages of one document")
         self._single = QRadioButton("Each file is a separate single-page document")
-        self._multi.setChecked(True)
         layout.addRow("", self._multi)
+        # A PDF is a paginated document already, so it can never be one page
+        # among several. With one in the selection the multi-page choice is not
+        # merely refused by AssignmentService — it is unreachable here, and
+        # says why rather than leaving a dead control.
+        if has_pdf and count > 1:
+            self._multi.setEnabled(False)
+            self._single.setChecked(True)
+            why = QLabel("Selection contains a PDF — a PDF is always its "
+                         "own document.")
+            why.setWordWrap(True)
+            why.setStyleSheet("color: #777;")
+            layout.addRow("", why)
+        else:
+            self._multi.setChecked(True)
         layout.addRow("", self._single)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)

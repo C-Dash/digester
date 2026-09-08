@@ -169,6 +169,9 @@ class Media(Row):
     # to pass format screening). True only when every token the canonical stem
     # needs — doc index, page, doc type and a *validated* place — is present.
     name_ready: bool = False
+    # The PDF's own page count, so a document holding one can report it. None
+    # for an image, which contributes a single page.
+    pdf_pages: Optional[int] = None
 
 
 @dataclasses.dataclass(frozen=True)

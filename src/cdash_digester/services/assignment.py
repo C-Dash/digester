@@ -6,7 +6,7 @@ _current_doc_type, _current_place_info). Logic preserved verbatim.
 
 from typing import List, Optional, Tuple
 
-from ..constants import format_doc_title
+from ..constants import PDF_SOLE_MEDIA_NOTE, format_doc_title, is_pdf_filename
 from ..naming import DOC_INDEX_DELIM, slugify
 from .validation import PLACE_FOLDER_MISMATCH_NOTE
 
@@ -15,6 +15,23 @@ class AssignmentService:
     def __init__(self, session, validation):
         self._session = session
         self._validation = validation
+
+    def pdf_media_ids(self, media_ids: List[int]) -> List[int]:
+        """The subset of media_ids that are PDFs.
+
+        Same shape as RotateService.rotatable_media_ids: the GUI asks before
+        opening the Assign dialog, so it can grey out multi-page grouping when
+        the answer is non-empty.
+        """
+        db = self._session.db
+        if not db:
+            return []
+        out = []
+        for media_id in media_ids:
+            row = db.get_media(media_id)
+            if row and is_pdf_filename(row.filename):
+                out.append(media_id)
+        return out
 
     def _current_doc_type(self, media_id: int) -> Optional[str]:
         """Return the doc_type_code from the existing doc for this media file."""
@@ -56,6 +73,15 @@ class AssignmentService:
 
         place_no_change = place_id is None
         type_no_change  = doc_type_code is None
+
+        # A PDF is a document already, so it cannot be one page among several.
+        # Only the multi-page branch can violate that: the single-page branch
+        # gives every file its own document, and one PDF alone in a document
+        # is exactly what the rule asks for. Refused before anything is
+        # inserted, like the folder-mismatch check below.
+        if is_multi_page and len(media_ids) > 1 and self.pdf_media_ids(media_ids):
+            session.log(PDF_SOLE_MEDIA_NOTE, "error")
+            return False
 
         # Validate place when a new place_id was provided.
         if not place_no_change:

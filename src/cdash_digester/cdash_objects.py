@@ -209,13 +209,14 @@ class BatchDB:
                      batch_media_id=None, page_num=0, capture_date=None,
                      file_size_mb=None, pixel_width=None, pixel_height=None,
                      format=None, format_issues="", repair_issues="",
-                     ready=False, filename_issues="", name_ready=False):
+                     ready=False, filename_issues="", name_ready=False,
+                     pdf_pages=None):
         return self._media.insert_media(doc_item_id, item_set_id, filename,
                                         filepath, batch_media_id, page_num,
                                         capture_date, file_size_mb, pixel_width,
                                         pixel_height, format, format_issues,
                                         repair_issues, ready, filename_issues,
-                                        name_ready)
+                                        name_ready, pdf_pages)
 
     def get_media(self, media_id):
         return self._media.get_media(media_id)

@@ -280,9 +280,18 @@ class DocRepo(_Repo):
         self._con.commit()
 
     def renumber_doc_pages(self, doc_item_id: int):
-        """Reassign page_num 1..N in filename-alphabetical order."""
+        """Reassign page_num 1..N in filename-alphabetical order.
+
+        num_pages is the sum of what each media row contributes — one for an
+        image, its own page count for a PDF — not the number of rows. It used
+        to be len(rows), which silently reset an assigned PDF document's page
+        count to 1, discarding the count increment_doc_pages had recorded
+        during the scan. A document holding only images is unaffected: its sum
+        is a sum of 1s.
+        """
         rows = self._con.execute(
-            "SELECT media_id FROM cdash_media WHERE doc_item_id=? ORDER BY filename",
+            """SELECT media_id, COALESCE(pdf_pages, 1) AS pages
+               FROM cdash_media WHERE doc_item_id=? ORDER BY filename""",
             (doc_item_id,),
         ).fetchall()
         for i, row in enumerate(rows, start=1):
@@ -292,7 +301,7 @@ class DocRepo(_Repo):
             )
         self._con.execute(
             "UPDATE cdash_doc SET num_pages=? WHERE doc_item_id=?",
-            (len(rows), doc_item_id),
+            (sum(r["pages"] for r in rows), doc_item_id),
         )
         self._con.commit()
 
@@ -309,18 +318,18 @@ class MediaRepo(_Repo):
                      format: str = None, format_issues: str = "",
                      repair_issues: str = "",
                      ready: bool = False, filename_issues: str = "",
-                     name_ready: bool = False) -> int:
+                     name_ready: bool = False, pdf_pages: int = None) -> int:
         cur = self._con.execute(
             """INSERT INTO cdash_media
                (doc_item_id, item_set_id, filename, batch_media_id, filepath,
                 page_num, capture_date, file_size_mb, pixel_width, pixel_height,
                      format, format_issues, repair_issues, ready, filename_issues,
-                     name_ready)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                     name_ready, pdf_pages)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (doc_item_id, item_set_id, filename, batch_media_id, filepath,
                  page_num, capture_date, file_size_mb, pixel_width, pixel_height,
                  format, format_issues, repair_issues, int(ready), filename_issues,
-                 int(name_ready)),
+                 int(name_ready), pdf_pages),
         )
         self._con.commit()
         return cur.lastrowid

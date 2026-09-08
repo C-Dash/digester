@@ -530,3 +530,84 @@ Currently we admit jpg images, tiff images and PDFs and all end up as media file
 * If a Document includes a PDF as media, it can only contain one PDF file, and no additional media files of any type.  
 
 This is going to affect the behavior of the Assign Metadata tool, and also the document tracking behavior in the folder scan function.
+
+## Implemented (September 8 2026)
+
+The rule as built: **a document holds either one PDF or any number of images,
+never a mix.** A PDF is a paginated document already, so making it "page 3 of 5"
+nests one pagination inside another.
+
+Nothing consulted the file's type before this. `FolderScanner._process_file` had
+`filepath.suffix` and `props["pdf_pages"]` in hand ~150 lines before the
+new-doc-vs-append branch and used them only for the page count and the rename
+extension; `AssignmentService` saw only `media_ids`, and `AssignDialog` only a
+`count`.
+
+`constants.is_pdf_filename()` is the single test — the **suffix**, not
+`cdash_media.format`, which is a screening artefact (`"PDF/A-2B"`, `"PDF"`,
+`"Unreadable"`, `None`). The 17 pre-existing ad-hoc `suffix == ".pdf"` checks in
+`prescreener.py` / `repair_media.py` / `rotate.py` / `thumbnail_pane.py` were
+left alone. The refusal text is `constants.PDF_SOLE_MEDIA_NOTE`, shared by both
+enforcement points.
+
+### Scanner (`services/scanning.py`)
+
+- `doc_tracker` entries carry `has_pdf`. In the existing-document branch, a file
+  is refused when `is_pdf or entry["has_pdf"]` — **symmetric on purpose**: it
+  catches a PDF whose name claims an image's document *and* an image whose name
+  claims a PDF's. The refused file is registered with `doc_item_id=None`,
+  `ready=False` and the reason in `filename_issues`, exactly as the scanner
+  already handles a `doc_index` conflicting with another place slug. (That
+  neighbouring refusal omits the format columns and shows a blank Format cell;
+  the new one includes them. The old one was left as-is.)
+- **Capture runs**: a PDF still *inherits* `place_id`/`doc_type` from an open run
+  — that is how it gets an identity when its own name omits `-OP<id>` — but
+  never takes the run's `doc_index`, and never opens or closes a run. So the run
+  survives the PDF and the images around it keep grouping:
+
+  ```
+  Main-1-OP55.tif -> doc 1 p1
+  Main-2.pdf      -> doc 2, its own document
+  Main-3.tif      -> doc 1 p2   (run still open)
+  ```
+
+### Assign Metadata
+
+`AssignmentService.pdf_media_ids()` mirrors `RotateService.rotatable_media_ids`.
+The illegal case is exactly `is_multi_page and len(media_ids) > 1 and
+pdf_media_ids(...)` — a lone PDF with `is_multi_page=True` is legal (one
+document, one PDF), and the single-page branch is always legal. Refused before
+any document is inserted, like the folder-mismatch guard.
+
+`AssignDialog(count, parent, has_pdf=...)` disables the multi-page radio, checks
+the single-document one, and shows why, so the illegal choice is unreachable
+rather than merely rejected. `main_window._assign_metadata` computes `has_pdf`
+once when the dialog opens — not per selection change, so the cost that made
+`_rotatable_ids` worth caching does not arise.
+
+### `num_pages` — a real bug fixed alongside
+
+A PDF's page count was read at screening and added to `cdash_doc.num_pages` by
+`increment_doc_pages`, but `renumber_doc_pages` then **overwrote** `num_pages`
+with the media-row count — so any PDF that went through Assign Metadata silently
+reported `numPages = 1` in `document.csv` and `doc_pages = 1` in `media.csv`.
+`pdf_pages` round-tripped through `cdash_file_cache` but was never stored on the
+media row, so nothing could recover it.
+
+`cdash_media` now has a `pdf_pages` column (+ migration), and
+`renumber_doc_pages` sums `COALESCE(pdf_pages, 1)` across the document's media
+rows instead of counting them. An image document is unaffected — its sum is a
+sum of 1s — and the scan path and the assign path finally agree.
+
+`tests/test_pdf_documents.py` covers both grouping paths, the symmetry, the
+guard's non-overreach (a lone PDF, and a mixed selection assigned as separate
+documents), and the `num_pages` regression; the dialog states are in
+`test_gui_smoke.py`. Verified by mutation: neutering `is_pdf_filename` fails 6 of
+them, and restoring the old `renumber_doc_pages` fails the page-count one.
+
+# Lets make LZW compression optional 
+I believe that the current behavior of the digester requires that tif files be compressed with LZW and that either the prescreener rejects files that are not LZW compressed, or maybe it just compresses them without any prompt. 
+
+Lets make a plan to make LZW compression optional.  In a case where the file is being repaired for example removing the alpha channel, our default pil write will be to compress, or if a tiff file exceeds the size limit, we can try compressing it.  Otherwise, if a tif media file passes all other pre-screening criteria, the digester will not reject uncompressed tif files.  
+
+Files that are compressed with some other method, will be rejected with a repair_issue, "Unsupported Compression"  In which case, the repair function will open the file and then save it with LZW compression. 

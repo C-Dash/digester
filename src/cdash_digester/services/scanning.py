@@ -11,7 +11,8 @@ from datetime import datetime
 from pathlib import Path
 
 from ..constants import (
-    FILENAME_ISSUE_SEP, NEEDS_DOC_TYPE_NOTE, format_doc_title,
+    FILENAME_ISSUE_SEP, NEEDS_DOC_TYPE_NOTE, PDF_SOLE_MEDIA_NOTE,
+    format_doc_title, is_pdf_filename,
 )
 from ..naming import (
     DOC_INDEX_DELIM, natural_key,
@@ -293,6 +294,12 @@ class FolderScanner:
         if not accepted:
             session.log(f"    Format issue: {format_issues}", "warning")
 
+        # A PDF is already a paginated document, so it is never a page of one:
+        # it always gets a document to itself, and shares it with nothing.
+        # Established here with the rest of the per-file facts, well before the
+        # grouping decisions in steps 2a/2b and 4.
+        is_pdf = is_pdf_filename(filepath.name)
+
         # 2. Name parsing.
         # A stem is read first as an indexed (canonical or part-canonical) name,
         # and only then as a field capture name — an indexed stem is never a
@@ -349,10 +356,15 @@ class FolderScanner:
             if place_id is None and open_run is not None:
                 # Continues the open run: the absence of -OP<id> is what marks
                 # this file as another page rather than a new document.
-                doc_index = open_run
-                entry = self.doc_tracker[doc_index]
+                entry = self.doc_tracker[open_run]
                 place_id = entry["place_id"]
                 doc_type = doc_type or entry["doc_type"]
+                if not is_pdf:
+                    doc_index = open_run
+                # A PDF inherits the run's place and doc type — that is how it
+                # acquires an identity when its own name omits -OP<id> — but
+                # not the run's document: it mints its own index in step 3b,
+                # and leaves the run open for the images that follow it.
             elif place_id is None:
                 # Nothing to attach it to — a capture name with no place ID and
                 # no run in progress carries no document identity at all.
@@ -465,11 +477,17 @@ class FolderScanner:
                 # inherit an id that will not validate.
                 "place_id":     place_id if place_ok else None,
                 "page_count":   0,
+                # A document opened by a PDF accepts nothing else, and no
+                # document that already holds a file accepts a PDF.
+                "has_pdf":      is_pdf,
             }
-            if capture:
+            if capture and not is_pdf:
                 # This capture file opened a document; later files with the
                 # same slug and no -OP<id> become its pages. A slug can only
                 # have one run open, so this also closes any earlier one.
+                # A PDF never opens a run — it would capture the images that
+                # follow it into a document it must not share — and never
+                # closes the one already open, which keeps grouping around it.
                 self.capture_runs[place_slug] = doc_index
         else:
             doc_item_id = self.doc_tracker[doc_index]["doc_item_id"]
@@ -487,6 +505,34 @@ class FolderScanner:
                     repair_issues=repair_issues,
                     ready=False,
                     filename_issues=msg,
+                )
+                return
+
+            # A document holds either one PDF or any number of images, never a
+            # mix. Symmetric on purpose: this catches a PDF whose name claims a
+            # document that already holds an image, and an image whose name
+            # claims a PDF's document.
+            if is_pdf or self.doc_tracker[doc_index]["has_pdf"]:
+                msg = (
+                    f"{PDF_SOLE_MEDIA_NOTE} "
+                    f"doc_index {doc_index:04d} — skipped."
+                )
+                session.log(f"    ERROR: {msg}", "error")
+                session.db.insert_media(
+                    doc_item_id=None,
+                    item_set_id=item_set_id,
+                    filename=filepath.name,
+                    filepath=rel_path,
+                    capture_date=props.get("capture_date"),
+                    file_size_mb=props.get("file_size_mb"),
+                    pixel_width=props.get("pixel_width"),
+                    pixel_height=props.get("pixel_height"),
+                    format=props.get("format"),
+                    format_issues=format_issues,
+                    repair_issues=repair_issues,
+                    ready=False,
+                    filename_issues=msg,
+                    pdf_pages=props.get("pdf_pages"),
                 )
                 return
 
@@ -557,4 +603,5 @@ class FolderScanner:
             ready=media_ready,
             filename_issues=FILENAME_ISSUE_SEP.join(notes_parts),
             name_ready=name_ready,
+            pdf_pages=props.get("pdf_pages"),
         )

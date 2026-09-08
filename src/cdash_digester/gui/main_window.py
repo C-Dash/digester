@@ -340,7 +340,11 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "No Selection",
                                     "Select one or more media files first.")
             return
-        dlg = AssignDialog(len(media_ids), self)
+        # One DB read per selected file, once when the dialog opens — not on
+        # every selection change, so the cost that made the rotate-eligibility
+        # set worth caching does not arise here.
+        has_pdf = bool(self.digester.pdf_media_ids(media_ids))
+        dlg = AssignDialog(len(media_ids), self, has_pdf=has_pdf)
         if dlg.exec() != QDialog.Accepted:
             return
 

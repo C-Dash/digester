@@ -40,6 +40,31 @@ def test_assign_dialog_count_is_singular_for_one(qtbot):
     assert any("1 media file selected" == t for t in _dialog_labels(dlg))
 
 
+def test_assign_dialog_defaults_to_multi_page(qtbot):
+    dlg = AssignDialog(3, has_pdf=False)
+    qtbot.addWidget(dlg)
+    assert dlg._multi.isEnabled()
+    assert dlg.is_multi_page is True
+
+
+def test_assign_dialog_disables_multi_page_when_selection_has_a_pdf(qtbot):
+    """A PDF is always its own document, so the multi-page choice is not
+    merely refused by the service — it is unreachable, and says why."""
+    dlg = AssignDialog(3, has_pdf=True)
+    qtbot.addWidget(dlg)
+    assert dlg._multi.isEnabled() is False
+    assert dlg.is_multi_page is False
+    assert any("PDF" in t for t in _dialog_labels(dlg))
+
+
+def test_assign_dialog_allows_multi_page_for_a_lone_pdf(qtbot):
+    """One PDF selected on its own is a legal single-file document, so the
+    choice stays available."""
+    dlg = AssignDialog(1, has_pdf=True)
+    qtbot.addWidget(dlg)
+    assert dlg._multi.isEnabled()
+
+
 def _media_row(media_id, filename, ready=True):
     return MediaWithDoc.from_row(
         {"media_id": media_id, "filename": filename, "doc_type_code": "VE",

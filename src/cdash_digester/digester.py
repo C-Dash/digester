@@ -234,6 +234,10 @@ class Digester:
         """Subset of media_ids eligible for rotation (JPEG/TIFF, not Reject)."""
         return self._rotate.rotatable_media_ids(media_ids)
 
+    def pdf_media_ids(self, media_ids: List[int]) -> List[int]:
+        """Subset of media_ids that are PDFs — a PDF is always its own document."""
+        return self._assignment.pdf_media_ids(media_ids)
+
     def export_csv(self):
         """Export batch.csv, folder.csv, place.csv, document.csv, media.csv."""
         self._export.export_csv()

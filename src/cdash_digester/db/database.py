@@ -96,7 +96,8 @@ _SCHEMA = [
         repair_issues TEXT,
         ready        INTEGER DEFAULT 0,
         filename_issues TEXT,
-        name_ready   INTEGER DEFAULT 0
+        name_ready   INTEGER DEFAULT 0,
+        pdf_pages    INTEGER
     )""",
     # ------ folder cache (persists across scans; validator results)
     """CREATE TABLE IF NOT EXISTS cdash_folder_cache (
@@ -155,6 +156,9 @@ _MIGRATIONS = [
     # exports a blank placeItem until the batch is rescanned.
     ("cdash_place",       "place_item", "TEXT"),
     ("cdash_place_cache", "place_item", "TEXT"),
+    # A PDF's own page count, so cdash_doc.num_pages can report it. NULL for an
+    # image, which contributes one page.
+    ("cdash_media",       "pdf_pages",  "INTEGER"),
 ]
 
 
