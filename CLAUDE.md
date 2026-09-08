@@ -470,3 +470,63 @@ Verified against `CDB260727-Test_batch`: the batch's verdicts are **unchanged**
 2B — with the profile now named in `format`. This is a forward-looking guard,
 not a fix for existing data.
 
+
+September 8 2026
+
+* There is a problem with the setting and re-use of the place_name property for CDASH Places.  The place Name is properly recorded by the validator.  I recently fixed the validator.py so that it records this value to the place_name property from the Omeka schema.  This property ony has a value sometimes, and that value does not include the house number or street name.  The place_item property -- which would be written to the output places.csv table -- is basically the entire place_slug for a properly named media file.  Currently the places CSV file makes the place_item and place_name the same value. 
+
+* 
+
+# `place_item` vs `place_name` — DONE (September 8 2026)
+
+A CDASH place carries two distinct Omeka properties, and the digester used to
+collapse them into one:
+
+| Property | Example | Character |
+|---|---|---|
+| `cdash:placeItem` (290) | `105 Spring St - East End Union` | always present; house number + street (+ proper name). **The naming value.** |
+| `cdash:placeName` (292) | `East End Union` | **often absent**; the proper/building name alone. Export only. |
+
+`validator._extract_place_properties` read `cdash:placeItem` into a key named
+`place_name` and never fetched `cdash:placeName` at all. That one value then ran
+the whole stack — `cdash_place.place_name`, `ensure_place`'s return,
+`id_slug = slugify(...)`, `doc_title` — and `_write_place_csv` wrote it to
+**both** `placeItem` and `placeName`, so the two columns came out identical and a
+round trip through Omeka copied property 290 into 292.
+
+The two are now separate fields end to end: `place_item` (validator dict,
+`Place` dataclass, `cdash_place`, `cdash_place_cache`, `PLACE_PROP_KEYS`) and
+`place_name`.
+
+- **`place_item` is the only naming value.** `ensure_place` returns it; the
+  scanner slugifies it into `id_slug`, and `AssignmentService` into
+  `place_slug`. `place_name` reaches no filename, identifier or doc title —
+  `tests/test_scan.py::test_naming_ignores_place_name` pins this by scanning the
+  same place twice, once with a `place_name` and once without, and asserting the
+  filename, `batch_media_id`, `batch_doc_id` and `doc_title` are identical. If it
+  ever fed a name, most places would name themselves with an empty string.
+- **`place_name` is a pure export passthrough**, written to `place.csv`'s
+  `placeName` column and blank when Omeka has none. `place.csv`'s header order
+  and the `stage_create_place_mappings.json` bindings (col 3 → 290, col 4 → 292)
+  were already right — they only looked wrong because both columns held the same
+  value.
+
+The `place.csv` / `place_fixed.csv` pair in `CDB260812-Test_batch_1.1_complete`
+is the before/after: `place_fixed.csv` is the target output.
+
+**Migration is column-only** (`_MIGRATIONS` in `db/database.py`): a DB written
+before the split gains `place_item` as NULL and keeps the item string sitting in
+`place_name`, so it exports a blank `placeItem` and a wrong `placeName` **until
+the batch is rescanned**. Rescanning repopulates both from Omeka. New batches are
+unaffected.
+
+Note `place_item` (the item string) sits next to `place_item_id` (the Omeka item
+ID) — similar names, different things.
+
+# A document can contain only one PDF.
+
+Currently we admit jpg images, tiff images and PDFs and all end up as media files that can become pages of documents.  This is a problem since PDF files already have multiple pages.  I would like to explore the possibilities for making a new rule for assigning media files to documents:
+
+* If a Document includes a PDF as media, it can only contain one PDF file, and no additional media files of any type.  
+
+This is going to affect the behavior of the Assign Metadata tool, and also the document tracking behavior in the folder scan function.

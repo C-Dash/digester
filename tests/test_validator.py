@@ -79,13 +79,40 @@ def test_validate_place_success_extracts_properties():
     status, props = v.validate_place(43296)
 
     assert "Valid" in status
-    assert props["place_name"] == "Mass Ave"
+    assert props["place_item"] == "Mass Ave"
     assert props["place_type"] == "Building"
     assert props["house_num"] == "10"
     assert props["lat"] == 42.5
     assert props["lon"] == -71.25
     # The place ID and template are sent as query params.
     assert v.session.calls[0]["params"]["id"] == 43296
+
+
+def test_validate_place_keeps_item_and_name_apart():
+    """cdash:placeItem and cdash:placeName are two different properties.
+
+    They used to be collapsed: the validator read placeItem into the key
+    place_name, so the item string was exported as both columns of place.csv
+    and placeName was never fetched at all.
+    """
+    v = _validator(_FakeResponse([_place_item(
+        "105 Spring St - East End Union",
+        **{"cdash:placeName": [{"@value": "East End Union"}]},
+    )]))
+    status, props = v.validate_place(378)
+
+    assert "Valid" in status
+    assert props["place_item"] == "105 Spring St - East End Union"
+    assert props["place_name"] == "East End Union"
+
+
+def test_validate_place_without_a_proper_name_yields_none():
+    """The common case: a plain address has a placeItem but no placeName."""
+    v = _validator(_FakeResponse([_place_item("9-15 Berkshire St")]))
+    _, props = v.validate_place(78396)
+
+    assert props["place_item"] == "9-15 Berkshire St"
+    assert props["place_name"] is None
 
 
 def test_validate_place_not_found_when_total_is_zero():
@@ -114,7 +141,8 @@ def test_validate_place_missing_fields_become_none():
     v = _validator(_FakeResponse([{"cdash:placeItem": [{"@value": "Bare"}]}]))
     status, props = v.validate_place(7)
     assert "Valid" in status
-    assert props["place_name"] == "Bare"
+    assert props["place_item"] == "Bare"
+    assert props["place_name"] is None
     assert props["place_type"] is None
     assert props["lat"] is None and props["lon"] is None
 

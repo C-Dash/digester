@@ -368,12 +368,12 @@ class MainWindow(QMainWindow):
         """
         dig = self.digester
         if place_id is not None:
-            status, place_name = dig.validate_place(place_id)
+            status, place_item = dig.validate_place(place_id)
             if "Valid" not in status:
                 self._assign_error = status
                 dig.log(f"Place validation failed: {status}", "error")
                 return
-            dig.log(f"Place validated: {place_name} (ID {place_id})", "success")
+            dig.log(f"Place validated: {place_item} (ID {place_id})", "success")
 
         if not dig.assign_media_to_doc(media_ids, place_id,
                                        doc_type_code, is_multi_page):

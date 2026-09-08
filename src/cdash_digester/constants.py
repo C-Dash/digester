@@ -105,6 +105,7 @@ def format_doc_title(place: str, doc_type_code: str) -> str:
 # Place property keys shared by the validator output, the cdash_place working
 # table, and the cdash_place_cache table.
 PLACE_PROP_KEYS = (
-    "place_name", "place_type", "house_num", "street_name", "street_sort",
+    "place_item", "place_name",
+    "place_type", "house_num", "street_name", "street_sort",
     "neighborhood", "chc_dist", "item_set_ids", "lat", "lon",
 )

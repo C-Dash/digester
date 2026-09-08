@@ -121,7 +121,13 @@ class CDASHValidator:
                 return None
 
         return {
-            "place_name":   _val("cdash:placeItem"),
+            # Two distinct Omeka properties, deliberately kept apart:
+            # placeItem is the full item string ("105 Spring St - East End
+            # Union") and is what every slug, filename and doc title is built
+            # from; placeName is the proper/building name alone ("East End
+            # Union") and is frequently absent.
+            "place_item":   _val("cdash:placeItem"),
+            "place_name":   _val("cdash:placeName"),
             "place_type":   _val("cdash:placeType"),
             "house_num":    _val("cdash:houseNum"),
             "street_name":  _val("cdash:streetName"),

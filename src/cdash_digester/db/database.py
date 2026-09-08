@@ -49,6 +49,7 @@ _SCHEMA = [
     # ------ place
     """CREATE TABLE IF NOT EXISTS cdash_place (
         place_item_id INTEGER PRIMARY KEY,
+        place_item    TEXT,
         place_name    TEXT,
         place_type    TEXT,
         house_num     TEXT,
@@ -108,6 +109,7 @@ _SCHEMA = [
     # ------ place cache (persists across scans; validator results)
     """CREATE TABLE IF NOT EXISTS cdash_place_cache (
         place_item_id INTEGER PRIMARY KEY,
+        place_item    TEXT,
         place_name    TEXT,
         place_type    TEXT,
         house_num     TEXT,
@@ -148,6 +150,11 @@ _MIGRATIONS = [
     ("cdash_batch", "media_count",     "INTEGER DEFAULT 0"),
     ("cdash_batch", "repaired_count",  "INTEGER DEFAULT 0"),
     ("cdash_media", "name_ready",      "INTEGER DEFAULT 0"),
+    # place_item split out of place_name, which used to hold cdash:placeItem
+    # and now holds cdash:placeName. Column only, no data copy: a pre-split DB
+    # exports a blank placeItem until the batch is rescanned.
+    ("cdash_place",       "place_item", "TEXT"),
+    ("cdash_place_cache", "place_item", "TEXT"),
 ]
 
 

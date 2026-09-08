@@ -71,29 +71,34 @@ class ValidationService:
           3. validator API       — on a miss; result is written to both the
                                     cache and the working table.
         Only valid results are cached, so an invalid place is retried via the
-        API on the next scan.  Returns (status, place_name).
+        API on the next scan.  Returns (status, place_item).
+
+        The second element is the place *item* string (Omeka cdash:placeItem),
+        which is what callers slugify into filenames and identifiers — never
+        place_name (cdash:placeName), which is a proper name that most places
+        do not have.
         """
         session = self._session
         if not session.db:
             status, props = session.validator.validate_place(place_id)
-            return status, (props.get("place_name", "") if props else "")
+            return status, (props.get("place_item", "") if props else "")
 
         existing = session.db.get_place(place_id)
         if existing:
-            return "Valid CDASH place (cached)", existing.place_name
+            return "Valid CDASH place (cached)", existing.place_item
 
         cache = session.db.get_place_cache(place_id)
         if cache and cache["status"] == "valid":
             props = {k: cache[k] for k in PLACE_PROP_KEYS}
             session.db.upsert_place(place_item_id=place_id, **props)
-            return "Valid CDASH place (cached)", cache["place_name"]
+            return "Valid CDASH place (cached)", cache["place_item"]
 
         status, props = session.validator.validate_place(place_id)
         if "Valid" in status and props:
-            place_name = props.get("place_name", "")
+            place_item = props.get("place_item", "")
             session.db.upsert_place_cache(place_id, props, "valid")
             session.db.upsert_place(place_item_id=place_id, **props)
-            return status, place_name
+            return status, place_item
         return status, ""
 
     def place_associated_with_folder(self, place_id: int,

@@ -136,9 +136,15 @@ class FakeValidator:
 
 
 def place_props(name: str, **overrides) -> dict:
-    """A full place-props dict matching cdash_objects.PLACE_PROP_KEYS."""
+    """A full place-props dict matching cdash_objects.PLACE_PROP_KEYS.
+
+    `name` is the place *item* string — the naming value. place_name
+    (cdash:placeName) defaults to None, which is the common case in Omeka;
+    pass place_name=… to exercise a place that has a proper name.
+    """
     props = {
-        "place_name": name, "place_type": "Building", "house_num": "10",
+        "place_item": name, "place_name": None,
+        "place_type": "Building", "house_num": "10",
         "street_name": "Main St", "street_sort": "Main St 0010",
         "neighborhood": "Test", "chc_dist": None, "item_set_ids": None,
         "lat": 42.0, "lon": -71.0,

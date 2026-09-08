@@ -116,7 +116,7 @@ def test_scan_format_rejected_media_not_ready_despite_valid_name(make_batch):
 def test_scan_populates_caches(scanned):
     d, _ = scanned
     assert d.db.get_folder_cache(101)["cdash_folder_name"] == "Main St Folder"
-    assert d.db.get_place_cache(55)["place_name"] == "Main Place"
+    assert d.db.get_place_cache(55)["place_item"] == "Main Place"
 
 
 def test_rescan_short_circuits_validator(scanned):
@@ -161,14 +161,14 @@ from cdash_digester.services.validation import PLACE_FOLDER_MISMATCH_NOTE
 
 def test_place_associated_with_folder_helper(scanned):
     d, _ = scanned
-    d.db.upsert_place(place_item_id=70, place_name="P", item_set_ids="101, 202")
+    d.db.upsert_place(place_item_id=70, place_item="P", item_set_ids="101, 202")
     assoc = d._validation.place_associated_with_folder
     assert assoc(70, 101) is True
     assert assoc(70, 202) is True
     assert assoc(70, 303) is False
     # Empty / None item_set_ids → skip the check (treated as associated).
-    d.db.upsert_place(place_item_id=71, place_name="Q", item_set_ids=None)
-    d.db.upsert_place(place_item_id=72, place_name="R", item_set_ids="")
+    d.db.upsert_place(place_item_id=71, place_item="Q", item_set_ids=None)
+    d.db.upsert_place(place_item_id=72, place_item="R", item_set_ids="")
     assert assoc(71, 999) is True
     assert assoc(72, 999) is True
 
@@ -249,3 +249,80 @@ def test_export_csv_writes_catalog(scanned):
     with open(catalog / "media.csv", newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     assert len(rows) == 3
+
+
+# --------------------------------------------- place item vs. place name
+
+def _place_csv_rows(digester):
+    digester.export_csv()
+    with open(digester.catalog_path / "place.csv", newline="",
+              encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+def test_place_csv_columns_carry_different_values(scanned):
+    """placeItem and placeName map to two different Omeka properties (290 and
+    292) and must not be written from the same value, as they once were."""
+    d, _ = scanned
+    d.db.upsert_place(place_item_id=378,
+                      place_item="105 Spring St - East End Union",
+                      place_name="East End Union")
+
+    row = next(r for r in _place_csv_rows(d) if r["identifier"] == "378")
+    assert row["placeItem"] == "105 Spring St - East End Union"
+    assert row["placeName"] == "East End Union"
+
+
+def test_place_csv_leaves_place_name_blank_when_absent(scanned):
+    """Most places have no cdash:placeName; the column is then empty rather
+    than repeating the item string."""
+    d, _ = scanned
+    d.db.upsert_place(place_item_id=78396,
+                      place_item="9-15 Berkshire St", place_name=None)
+
+    row = next(r for r in _place_csv_rows(d) if r["identifier"] == "78396")
+    assert row["placeItem"] == "9-15 Berkshire St"
+    assert row["placeName"] == ""
+
+
+def test_naming_ignores_place_name(make_batch):
+    """The frequently-empty placeName must never reach a filename.
+
+    Both places resolve to the same placeItem; only one of them also has a
+    placeName. The renamed file, batch_doc_id and doc title must be built from
+    the item string in both cases — anything derived from placeName would
+    differ between them, and would be empty for most real places.
+    """
+    def scan_with(batch_name, props):
+        # A distinct batch folder per call: make_batch cannot build the same
+        # name twice within one test.
+        root = make_batch(batch_name)
+        folder = root / "media" / "F1-Main-OF101"
+        folder.mkdir(parents=True)
+        make_tiff(folder / "Main-1-VE-OP55.tif", "RGB", compression="tiff_lzw")
+
+        d = Digester(root, log=lambda *a, **k: None)
+        d.load_or_initialize()
+        d._validator = FakeValidator(folders={101: "Main St Folder"},
+                                     places={55: props})
+        d.scan_batch()
+        media = d.db.get_media_for_folder(101)[0]
+        doc = d.db.get_doc(media.doc_item_id)
+        # Identifiers open with the batch id, which differs between the two
+        # runs by construction; strip it so only the place-derived tail is
+        # compared.
+        batch_id = batch_name.split("-")[0]
+        result = (media.filename,
+                  media.batch_media_id.replace(batch_id, ""),
+                  doc.batch_doc_id.replace(batch_id, ""),
+                  doc.doc_title)
+        d.close()
+        return result
+
+    without = scan_with("CDB260430a-Test_batch", place_props("Main Place"))
+    with_name = scan_with("CDB260430b-Test_batch",
+                          place_props("Main Place", place_name="The Annex"))
+
+    assert without == with_name
+    assert without[0] == "Main_Place-0001p0001-VE-OP55.tif"
+    assert without[3] == "Main Place - Exterior View"

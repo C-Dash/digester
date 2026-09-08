@@ -114,6 +114,9 @@ class Folder(Row):
 @dataclasses.dataclass(frozen=True)
 class Place(Row):
     place_item_id: Optional[int] = None
+    # place_item is the full item string and the source of every slug;
+    # place_name is Omeka's proper-name property and is often None.
+    place_item: Optional[str] = None
     place_name: Optional[str] = None
     place_type: Optional[str] = None
     house_num: Optional[str] = None

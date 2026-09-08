@@ -377,15 +377,17 @@ class FolderScanner:
 
         # 3. Place validation (cache → API)
         # place_ok is the single answer to "did this place resolve?". It used
-        # to be inferred from place_name, which was set to the parsed slug on
+        # to be inferred from place_item, which was set to the parsed slug on
         # failure — truthy, so an unverified file was renamed as if canonical.
-        place_name = None
+        # place_item (cdash:placeItem) is the naming value; cdash:placeName is
+        # not consulted here — most places have none.
+        place_item = None
         place_ok = False
         if place_id is not None:
-            p_status, p_name = self._validation.ensure_place(place_id)
+            p_status, p_item = self._validation.ensure_place(place_id)
             if "Valid" in p_status:
                 place_ok = True
-                place_name = p_name or place_slug
+                place_item = p_item or place_slug
                 if not self._validation.place_associated_with_folder(
                         place_id, item_set_id):
                     notes_parts.insert(0, PLACE_FOLDER_MISMATCH_NOTE)
@@ -408,7 +410,7 @@ class FolderScanner:
         # pre-rename name until the next scan corrected it.
         # When the place is missing or unresolved the rename is skipped, so the
         # parsed slug is the right fallback: it still matches the filename.
-        id_slug = slugify(place_name) if place_ok else place_slug
+        id_slug = slugify(place_item) if place_ok else place_slug
 
         # A document with no type yet is registered and named, but is never
         # name-ready: the canonical stem is still missing its -<DT> segment.
@@ -435,7 +437,7 @@ class FolderScanner:
             batch_doc_id = (
                 f"{batch_folder_id}-{id_slug}-{doc_index:04d}{type_suffix}"
             )
-            doc_title = format_doc_title(place_name or place_slug, doc_type)
+            doc_title = format_doc_title(place_item or place_slug, doc_type)
             doc_item_id = session.db.insert_doc(
                 # Never write an unverified place: cdash_doc.place_item_id is a
                 # foreign key into cdash_place, and ensure_place only inserts a

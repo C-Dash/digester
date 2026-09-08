@@ -120,8 +120,11 @@ class CatalogExportService:
                     "resourceTemplate": "CDASH Place",
                     "resourceClass":    "dcterms:Location",
                     "identifier":       p["place_item_id"],
-                    "placeItem":        p["place_name"],
-                    "placeName":        p["place_name"],
+                    # Two different Omeka properties (290 and 292): the full
+                    # item string, and the proper name alone when the place
+                    # has one. They used to be written from the same value.
+                    "placeItem":        p["place_item"],
+                    "placeName":        p["place_name"] or "",
                     "PlaceItemID":      p["place_item_id"],
                     "placeType":        p["place_type"],
                     "lat":              p["lat"],

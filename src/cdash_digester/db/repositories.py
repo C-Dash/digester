@@ -161,7 +161,8 @@ class FolderRepo(_Repo):
 
 class PlaceRepo(_Repo):
 
-    def upsert_place(self, place_item_id: int, place_name: str,
+    def upsert_place(self, place_item_id: int, place_item: str = None,
+                     place_name: str = None,
                      place_type=None, house_num=None, street_name=None,
                      street_sort=None, neighborhood=None, chc_dist=None,
                      item_set_ids=None, lat=None, lon=None,
@@ -173,22 +174,26 @@ class PlaceRepo(_Repo):
         if existing:
             self._con.execute(
                 """UPDATE cdash_place
-                   SET place_name=?, place_type=?, house_num=?, street_name=?,
+                   SET place_item=?, place_name=?,
+                       place_type=?, house_num=?, street_name=?,
                        street_sort=?, neighborhood=?, chc_dist=?, item_set_ids=?,
                        lat=?, lon=?, ready=?, notes=?
                    WHERE place_item_id=?""",
-                (place_name, place_type, house_num, street_name, street_sort,
+                (place_item, place_name,
+                 place_type, house_num, street_name, street_sort,
                  neighborhood, chc_dist, item_set_ids, lat, lon,
                  int(ready), notes, place_item_id),
             )
         else:
             self._con.execute(
                 """INSERT INTO cdash_place
-                   (place_item_id, place_name, place_type, house_num, street_name,
+                   (place_item_id, place_item, place_name,
+                    place_type, house_num, street_name,
                     street_sort, neighborhood, chc_dist, item_set_ids,
                     lat, lon, ready, notes)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (place_item_id, place_name, place_type, house_num, street_name,
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (place_item_id, place_item, place_name,
+                 place_type, house_num, street_name,
                  street_sort, neighborhood, chc_dist, item_set_ids, lat, lon,
                  int(ready), notes),
             )
@@ -549,7 +554,7 @@ class ExportRepo(_Repo):
     def docs_for_export(self) -> list:
         return self._con.execute(
             """SELECT d.*,
-                      p.place_name, p.street_sort, p.neighborhood,
+                      p.place_item, p.street_sort, p.neighborhood,
                       p.chc_dist, p.lat AS place_lat, p.lon AS place_lon,
                       f.cdash_folder_name,
                       f.item_set_id AS folder_item_set_id

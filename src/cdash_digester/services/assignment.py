@@ -26,7 +26,11 @@ class AssignmentService:
         return doc.doc_type_code if doc else None
 
     def _current_place_info(self, media_id: int) -> Tuple[Optional[int], Optional[str]]:
-        """Return (place_id, place_name) from the existing doc for this media file."""
+        """Return (place_id, place_item) from the existing doc for this media file.
+
+        place_item (Omeka cdash:placeItem) is the naming value the callers
+        slugify — not place_name (cdash:placeName), which is usually empty.
+        """
         db = self._session.db
         row = db.get_media(media_id)
         if not row or not row.doc_item_id:
@@ -35,8 +39,8 @@ class AssignmentService:
         if not doc or not doc.place_item_id:
             return None, None
         place_row = db.get_place(doc.place_item_id)
-        place_name = place_row.place_name if place_row else None
-        return doc.place_item_id, place_name
+        place_item = place_row.place_item if place_row else None
+        return doc.place_item_id, place_item
 
     def assign_media_to_doc(self, media_ids: List[int], place_id: int,
                             doc_type_code: str, is_multi_page: bool) -> bool:
@@ -55,13 +59,13 @@ class AssignmentService:
 
         # Validate place when a new place_id was provided.
         if not place_no_change:
-            p_status, place_name = self._validation.ensure_place(place_id)
+            p_status, place_item = self._validation.ensure_place(place_id)
             if "Valid" not in p_status:
                 session.log(f"Place validation failed: {p_status}", "error")
                 return False
-            place_slug = slugify(place_name)
+            place_slug = slugify(place_item)
         else:
-            place_name = None   # resolved per-file (or from first file for multi-page)
+            place_item = None   # resolved per-file (or from first file for multi-page)
             place_slug = None
 
         first = session.db.get_media(media_ids[0])
@@ -97,7 +101,7 @@ class AssignmentService:
 
         # For No Change place: resolve from first file; for multi-page set globals now.
         if place_no_change:
-            first_place_id, first_place_name = self._current_place_info(media_ids[0])
+            first_place_id, first_place_item = self._current_place_info(media_ids[0])
             if first_place_id is None:
                 session.log(
                     "Cannot determine place — first file has no existing place.", "error"
@@ -105,10 +109,10 @@ class AssignmentService:
                 return False
             if is_multi_page:
                 place_id   = first_place_id
-                place_name = first_place_name
-                place_slug = slugify(first_place_name)
+                place_item = first_place_item
+                place_slug = slugify(first_place_item)
 
-        doc_title = format_doc_title(place_name, doc_type_code)
+        doc_title = format_doc_title(place_item, doc_type_code)
 
         try:
             if is_multi_page:
@@ -141,16 +145,16 @@ class AssignmentService:
                 for page_num, media_id in enumerate(sorted(media_ids), start=1):
                     # Resolve per-file place when No Change.
                     if place_no_change:
-                        eff_place_id, eff_place_name = self._current_place_info(media_id)
+                        eff_place_id, eff_place_item = self._current_place_info(media_id)
                         if eff_place_id is None:
                             session.log(
                                 f"Skipping media {media_id}: no existing place.", "warning"
                             )
                             next_seq += 1
                             continue
-                        eff_slug = slugify(eff_place_name)
+                        eff_slug = slugify(eff_place_item)
                     else:
-                        eff_place_id, eff_place_name, eff_slug = place_id, place_name, place_slug
+                        eff_place_id, eff_place_item, eff_slug = place_id, place_item, place_slug
 
                     # Resolve per-file doc_type when No Change.
                     effective_type = (
@@ -163,7 +167,7 @@ class AssignmentService:
                         next_seq += 1
                         continue
 
-                    eff_title    = format_doc_title(eff_place_name, effective_type)
+                    eff_title    = format_doc_title(eff_place_item, effective_type)
                     batch_doc_id = f"{batch_folder_id}-{eff_slug}-{next_seq:04d}-{effective_type}"
                     doc_id = session.db.insert_doc(
                         place_item_id=eff_place_id,

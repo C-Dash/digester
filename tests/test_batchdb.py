@@ -70,7 +70,7 @@ def test_clear_working_tables_preserves_caches(db):
     # ...but batch and all three caches survive.
     assert db.get_batch() is not None
     assert db.get_folder_cache(101)["cdash_folder_name"] == "Main"
-    assert db.get_place_cache(55)["place_name"] == "X"
+    assert db.get_place_cache(55)["place_item"] == "X"
     assert db.get_file_cache("media/a.tif")["accepted"] is True
 
 
@@ -120,7 +120,7 @@ def test_place_cache_roundtrip_all_keys(db):
     row = db.get_place_cache(55)
     for k in PLACE_PROP_KEYS:
         assert k in row
-    assert row["place_name"] == "Foo"
+    assert row["place_item"] == "Foo"
     assert row["lat"] == 1.5
     assert row["status"] == "valid"
 

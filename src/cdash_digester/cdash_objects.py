@@ -131,11 +131,13 @@ class BatchDB:
 
     # ------------------------------------------------------------------ place
 
-    def upsert_place(self, place_item_id, place_name, place_type=None,
+    def upsert_place(self, place_item_id, place_item=None, place_name=None,
+                     place_type=None,
                      house_num=None, street_name=None, street_sort=None,
                      neighborhood=None, chc_dist=None, item_set_ids=None,
                      lat=None, lon=None, ready=True, notes=""):
-        self._places.upsert_place(place_item_id, place_name, place_type,
+        self._places.upsert_place(place_item_id, place_item, place_name,
+                                  place_type,
                                   house_num, street_name, street_sort,
                                   neighborhood, chc_dist, item_set_ids,
                                   lat, lon, ready, notes)

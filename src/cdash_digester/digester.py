@@ -197,7 +197,11 @@ class Digester:
         self._scan.rescan_folder(item_set_id)
 
     def validate_place(self, place_id: int) -> Tuple[str, str]:
-        """Validate a place ID, register in DB if valid. Returns (status, name)."""
+        """Validate a place ID, register in DB if valid.
+
+        Returns (status, place_item) — the full item string used for naming,
+        not the frequently-empty cdash:placeName.
+        """
         return self._validation.ensure_place(place_id)
 
     def assign_media_to_doc(self, media_ids: List[int], place_id: int,
