@@ -77,11 +77,16 @@ DOC_TYPES: dict[str, str] = {
 # from the same string by the same function, is what stops that recurring.
 REPAIR_REJECT = "Reject"
 REPAIR_FLATTEN = "Flatten"
-REPAIR_COMPRESS_LZW = "Compress LZW"
 REPAIR_CHECK_MBS = "Check MBs"
-# No longer raised by the prescreener (a multi-frame TIFF is "Reject" now), but
-# still matched, so a value stored by an older version keeps its meaning.
+# A TIFF whose codec is neither lossless nor absent — re-saved as LZW by
+# repair_media. Uncompressed, LZW, Deflate and PackBits all pass screening
+# untouched; compression is no longer required of an otherwise clean file.
+REPAIR_UNSUPPORTED_COMPRESSION = "Unsupported Compression"
+# No longer raised by the prescreener (a multi-frame TIFF is "Reject" now, and
+# an uncompressed TIFF is simply accepted), but still matched, so a value
+# stored by an older version keeps its meaning.
 REPAIR_MULTIFRAME_TIFF = "multiframe-tiff"
+REPAIR_COMPRESS_LZW = "Compress LZW"
 
 
 def normalize_repair_issue(issue: str) -> str:
@@ -98,9 +103,11 @@ def normalize_repair_issue(issue: str) -> str:
 # to test for it cannot drift apart.
 REJECT_TOKEN = normalize_repair_issue(REPAIR_REJECT)
 FLATTEN_TOKEN = normalize_repair_issue(REPAIR_FLATTEN)
-COMPRESS_LZW_TOKEN = normalize_repair_issue(REPAIR_COMPRESS_LZW)
 CHECK_MBS_TOKEN = normalize_repair_issue(REPAIR_CHECK_MBS)
+UNSUPPORTED_COMPRESSION_TOKEN = normalize_repair_issue(
+    REPAIR_UNSUPPORTED_COMPRESSION)
 MULTIFRAME_TIFF_TOKEN = normalize_repair_issue(REPAIR_MULTIFRAME_TIFF)
+COMPRESS_LZW_TOKEN = normalize_repair_issue(REPAIR_COMPRESS_LZW)
 
 
 # Separator between the place and the document type in a document title.

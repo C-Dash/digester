@@ -49,11 +49,55 @@ def test_tiff_bilevel_1bit_accepted(tmp_path):
     assert props["repair_issues"] == []
 
 
-def test_tiff_uncompressed_flags_compress_lzw(tmp_path):
-    p = make_tiff(tmp_path / "a.tif", "RGB", compression=None)
+@pytest.mark.parametrize("compression", [
+    None,                   # uncompressed / raw
+    "tiff_lzw",
+    "tiff_adobe_deflate",
+    "packbits",
+])
+def test_tiff_lossless_compression_accepted(tmp_path, compression):
+    """Compression is not required. Every lossless codec — including none at
+    all — passes untouched; an uncompressed TIFF used to be flagged
+    "Compress LZW" and refused, which asked the archivist to repair a file
+    that had nothing wrong with it."""
+    p = make_tiff(tmp_path / "a.tif", "RGB", compression=compression)
+    accepted, props = screen_file(p)
+    assert accepted is True
+    assert props["repair_issues"] == []
+
+
+def test_tiff_lossy_compression_flags_unsupported_compression(tmp_path):
+    """A lossy codec is repairable, not a rejection: repair re-saves as LZW."""
+    p = make_tiff(tmp_path / "a.tif", "RGB", compression="jpeg")
     accepted, props = screen_file(p)
     assert accepted is False
-    assert "Compress LZW" in props["repair_issues"]
+    assert props["repair_issues"] == ["Unsupported Compression"]
+    assert "Reject" not in props["repair_issues"]
+    assert any("compression not accepted" in n for n in props["format_issues"])
+
+
+def test_tiff_uncompressed_rgba_flags_flatten_alone(tmp_path):
+    """The mode is still a problem; the missing compression no longer is."""
+    p = make_tiff(tmp_path / "a.tif", "RGBA", compression=None)
+    accepted, props = screen_file(p)
+    assert accepted is False
+    assert props["repair_issues"] == ["Flatten"]
+
+
+@pytest.mark.parametrize("compression, label", [
+    ("tiff_lzw", "LZW"),
+    (None, "uncompressed"),
+    ("tiff_adobe_deflate", "Deflate"),
+    ("packbits", "PackBits"),
+])
+def test_tiff_format_names_the_compression(tmp_path, compression, label):
+    """LZW and uncompressed are both accepted and have identical mode
+    descriptions, so format is the only place the two can be told apart."""
+    p = make_tiff(tmp_path / "a.tif", "RGB", compression=compression)
+    _, props = screen_file(p)
+    assert props["format"] == f"RGB 24-bit {label}"
+    # The label is TIFF-only: test_jpeg_rgb_accepted above pins that a JPEG's
+    # format stays a bare "RGB 24-bit".
 
 
 def test_tiff_rgba_flags_flatten(tmp_path):
@@ -76,9 +120,9 @@ def test_tiff_uncompressed_oversized_flags_check_mbs_not_rejected(tmp_path, monk
     p = make_tiff(tmp_path / "a.tif", "RGB", compression=None)
     accepted, props = screen_file(p)
     assert accepted is False
-    assert "Compress LZW" in props["repair_issues"]
-    assert "Check MBs" in props["repair_issues"]
-    assert "Reject" not in props["repair_issues"]
+    # Check MBs now stands alone: it says "this may fit once compressed", and
+    # no longer needs Compress LZW beside it to mean that.
+    assert props["repair_issues"] == ["Check MBs"]
 
 
 def test_tiff_compressed_oversized_rejected(tmp_path, monkeypatch):

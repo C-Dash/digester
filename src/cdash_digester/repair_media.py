@@ -47,7 +47,8 @@ from PIL import Image
 from . import prescreener
 from .constants import (
     CHECK_MBS_TOKEN, COMPRESS_LZW_TOKEN, FLATTEN_TOKEN,
-    MULTIFRAME_TIFF_TOKEN, REJECT_TOKEN, normalize_repair_issue,
+    MULTIFRAME_TIFF_TOKEN, REJECT_TOKEN, UNSUPPORTED_COMPRESSION_TOKEN,
+    normalize_repair_issue,
 )
 from .models import REPAIR_ISSUE_SEP
 from .exiftool_util import read_tags, write_orientation
@@ -279,8 +280,12 @@ def _apply_pixel_repairs_and_commit(
             img = img.convert("I").convert("L")
             applied.append("i;16->l")
 
-    # 2. compress_lzw -> LZW applied on save (no pixel transform needed)
-    if COMPRESS_LZW_TOKEN in issues:
+    # 2. unsupported_compression -> LZW applied on save (no pixel transform
+    # needed; the TIFF save paths below always write LZW). compress_lzw is the
+    # retired spelling of the same repair, still matched so a value stored by
+    # an older version still repairs.
+    if (UNSUPPORTED_COMPRESSION_TOKEN in issues
+            or COMPRESS_LZW_TOKEN in issues):
         applied.append("lzw compression applied")
 
     # 3. Rotation (TIFF only, requested by rotate_file() — not repair_file())
@@ -293,10 +298,12 @@ def _apply_pixel_repairs_and_commit(
     other_save_kwargs = {"exif": source_exif}
 
     # 4. check_mbs -> render to a buffer first and re-check size before
-    # committing anything. Check MBs is TIFF-only by construction (it's only
-    # ever paired with Compress LZW for an uncompressed oversized TIFF).
+    # committing anything. Check MBs is TIFF-only: the prescreener raises it
+    # only for an oversized *uncompressed* TIFF. The suffix is re-checked here
+    # anyway, because this branch writes format="TIFF" — a stray check_mbs on
+    # a JPEG would otherwise rewrite it as a TIFF under its .jpg name.
     buf = None
-    if CHECK_MBS_TOKEN in issues:
+    if CHECK_MBS_TOKEN in issues and suffix in (".tif", ".tiff"):
         buf = io.BytesIO()
         try:
             img.save(buf, format="TIFF", compression="tiff_lzw", **tiff_save_kwargs)

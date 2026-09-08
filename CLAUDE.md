@@ -108,7 +108,7 @@ Key tables: `cdash_batch`, `cdash_folder`, `cdash_place`, `cdash_doc`, `cdash_me
 | Format | Rules |
 |--------|-------|
 | JPEG | 24-bit RGB, ≤ 100 MB, ≤ 108 MP |
-| TIFF | 24-bit RGB or 8-bit grayscale (L), LZW compression (tag 259 = 5), single-frame |
+| TIFF | 24-bit RGB or 8-bit grayscale (L), single-frame, any **lossless** compression — uncompressed, LZW, Deflate or PackBits. Compression is **not required**: see below |
 | PDF | PDF/A only, and only the profiles in `prescreener.PDFA_ADMITTED` — see below. Also probed for structural defects |
 
 ### PDF/A profiles
@@ -197,11 +197,54 @@ then surprises you at thumbnail time. It costs ~10–20 ms per PDF (even for a
 | Code | Meaning | Auto-repairable? |
 |------|---------|-----------------|
 | `Flatten` | TIFF is RGBA, LA, or I;16 (16-bit grayscale) mode | Yes — dropped to a clean mode (RGB/L) |
-| `Compress LZW` | TIFF not using LZW compression | Yes — re-saved with LZW compression |
-| `Check MBs` | Uncompressed TIFF exceeds the size limit | Yes — compressed into a buffer and re-measured; committed only if it now fits, otherwise **refused** and the file left untouched. Always paired with `Compress LZW` |
+| `Unsupported Compression` | TIFF in a lossy or exotic codec (JPEG-in-TIFF, CCITT/fax, …) | Yes — re-saved with LZW compression |
+| `Check MBs` | Uncompressed TIFF exceeds the size limit | Yes — compressed into a buffer and re-measured; committed only if it now fits, otherwise **refused** and the file left untouched. Stands alone (it used to be paired with `Compress LZW`) |
 | `Reject` | Unsupported file type, multi-frame TIFF, PDF outside `PDFA_ADMITTED`, or any other oversized/wrong-format file | **No** — must be handled manually via the Reject action |
 
 For a multi-frame TIFF, unsupported file type, or any hard size-limit rejection, `repair_issues` is set to `["Reject"]` only — any other issues detected for that file are discarded in favor of the single `Reject` code.
+
+### TIFF compression is optional
+
+An uncompressed TIFF is a valid archival master and is **accepted as-is**. The
+prescreener used to require tag 259 == 5 exactly, so a plain uncompressed file
+was flagged `Compress LZW` and refused — asking the archivist to repair a file
+with nothing wrong with it.
+
+| Tag 259 | Codec | Verdict |
+|---|---|---|
+| absent / 1 | uncompressed | pass |
+| 5 | LZW | pass |
+| 8, 32946 | Deflate / ZIP | pass |
+| 32773 | PackBits | pass |
+| 6, 7 | JPEG-in-TIFF | `Unsupported Compression` |
+| 2, 3, 4 | CCITT / Group 3 / Group 4 fax | `Unsupported Compression` |
+| anything else | named from Pillow's own table | `Unsupported Compression` |
+
+One rule: **lossless passes; lossy or exotic is re-saved as LZW.** The admitted
+set is `prescreener._TIFF_ADMITTED_COMPRESSION`.
+
+Repairs are unaffected — every TIFF write still applies
+`compression="tiff_lzw"`, so a Flatten, a rotation or a `Check MBs` re-measure
+all emit LZW. That is also why repairing `Unsupported Compression` needs no new
+code: the existing commit path already re-encodes.
+
+`format` now names the compression for TIFFs — `RGB 24-bit LZW`,
+`RGB 24-bit uncompressed`, `RGB 24-bit JPEG`. LZW and uncompressed are both
+accepted and have identical mode descriptions, so without this the GUI cannot
+tell them apart. (This is the "add the flag LZW when appropriate" item deferred
+from the Format Note ask below.)
+
+Two consequences worth knowing:
+
+- **`Check MBs` now stands alone.** It is raised only for an oversized
+  *uncompressed* TIFF, keyed on the compression value itself rather than on
+  `Compress LZW` being present. An oversized TIFF that already carries a codec
+  — LZW, Deflate, or an unsupported one — is still an exclusive `Reject`:
+  re-encoding compressed data to LZW does not shrink it.
+- **`Compress LZW` is retired, not deleted.** The prescreener no longer raises
+  it; `repair_media` still matches it, so a value stored by an older version
+  keeps repairing. Same treatment `REPAIR_MULTIFRAME_TIFF` already has.
+
 
 ### One vocabulary, two spellings
 
@@ -280,7 +323,7 @@ We recently made a clearer distinction between Repair and Reject functions.  Man
 
 **Phase B — DONE (with one simplification).** `format` (PIL mode / PDF flavor / `"Unreadable"`), `format_issues` (was `format_note`, now a pipe-delimited list built consistently across every format path), and `filename_issues` (was `notes`) are implemented across `prescreener.py`, `services/scanning.py`, `services/screening.py`, `db/repositories.py`, `models.py`, `db/database.py`, `gui/media_table.py`, and `services/export.py`. `qa_note`/`qa_parts` are retired. The dead `MediaPrescreener`/`write_rejects_csv`/`update_media_prescreener_props` code path (unreachable from the live app) was deleted as part of this. See Data Model above for the current column set.
 
-Simplification: `format_issues` carries forward the same content `qa_note` used to (problems found, plus the PDF conformance message) — it does **not** yet add the richer positive descriptors the original ask below mentions (e.g. an "LZW" flag for a *clean* compressed TIFF, or a human mode description for files with no issues at all). A clean file's `format_issues` is simply empty. Revisit if that richer always-populated version is wanted.
+Simplification: `format_issues` carries forward the same content `qa_note` used to (problems found, plus the PDF conformance message) — it does **not** yet add the richer positive descriptors the original ask below mentions. A clean file's `format_issues` is simply empty. (The "LZW flag" half of that ask has since been satisfied a different way — `format`, not `format_issues`, names a TIFF's compression; see "TIFF compression is optional" above.) Revisit if that richer always-populated version is wanted.
 
 Lets add a new Media property named "format"  It should carry the pil mode code representing the current format of the media file. PDF should be the value for a PDF without conformance tags,  PDF/A for a conforming one. In the case of files that pil or fitz can't identify, the value for format should be "Unreadable."
 
@@ -611,3 +654,11 @@ I believe that the current behavior of the digester requires that tif files be c
 Lets make a plan to make LZW compression optional.  In a case where the file is being repaired for example removing the alpha channel, our default pil write will be to compress, or if a tiff file exceeds the size limit, we can try compressing it.  Otherwise, if a tif media file passes all other pre-screening criteria, the digester will not reject uncompressed tif files.  
 
 Files that are compressed with some other method, will be rejected with a repair_issue, "Unsupported Compression"  In which case, the repair function will open the file and then save it with LZW compression. 
+
+**DONE (September 8 2026).** Implemented as described, with two decisions taken
+during planning: the admitted set is every *lossless* codec (uncompressed, LZW,
+Deflate, PackBits), not just LZW and uncompressed; and an oversized TIFF that
+already carries a codec stays an exclusive `Reject` — only an uncompressed one
+gets the `Check MBs` second chance. `format` also gained the compression name.
+The rule, the case table and the two consequences are documented under "TIFF
+compression is optional" in Repair Issue Codes above.

@@ -20,9 +20,10 @@ import pytest
 from cdash_digester import prescreener, repair_media
 from cdash_digester.constants import (
     CHECK_MBS_TOKEN, COMPRESS_LZW_TOKEN, FLATTEN_TOKEN,
-    MULTIFRAME_TIFF_TOKEN, REJECT_TOKEN,
+    MULTIFRAME_TIFF_TOKEN, REJECT_TOKEN, UNSUPPORTED_COMPRESSION_TOKEN,
     REPAIR_CHECK_MBS, REPAIR_COMPRESS_LZW, REPAIR_FLATTEN, REPAIR_REJECT,
-    REPAIR_MULTIFRAME_TIFF, normalize_repair_issue,
+    REPAIR_MULTIFRAME_TIFF, REPAIR_UNSUPPORTED_COMPRESSION,
+    normalize_repair_issue,
 )
 from cdash_digester.repair_media import parse_repair_issues, repair_file
 from conftest import make_tiff
@@ -35,6 +36,7 @@ from conftest import make_tiff
     (REPAIR_FLATTEN, FLATTEN_TOKEN),
     (REPAIR_COMPRESS_LZW, COMPRESS_LZW_TOKEN),
     (REPAIR_CHECK_MBS, CHECK_MBS_TOKEN),
+    (REPAIR_UNSUPPORTED_COMPRESSION, UNSUPPORTED_COMPRESSION_TOKEN),
     (REPAIR_MULTIFRAME_TIFF, MULTIFRAME_TIFF_TOKEN),
 ])
 def test_each_code_normalises_to_the_token_used_to_match_it(code, token):
@@ -56,22 +58,41 @@ def test_separators_and_case_all_fold_together(spelling):
 def test_tokens_use_underscores_not_spaces():
     """Guard against fixing this by changing the match tokens to spaces
     instead, which would break stored hyphen/underscore spellings."""
-    for token in (COMPRESS_LZW_TOKEN, CHECK_MBS_TOKEN, MULTIFRAME_TIFF_TOKEN):
+    for token in (COMPRESS_LZW_TOKEN, CHECK_MBS_TOKEN, MULTIFRAME_TIFF_TOKEN,
+                  UNSUPPORTED_COMPRESSION_TOKEN):
         assert " " not in token
         assert "-" not in token
 
 
 # ------------------------------------- prescreener output drives the repair
 
-def test_compress_lzw_from_the_prescreener_is_reported_as_applied(tmp_path):
+def test_unsupported_compression_from_the_prescreener_is_repaired(tmp_path):
     """Not just "did the file end up LZW" — it always did, because the TIFF
     save path compresses unconditionally. What was missing is the branch that
-    records the action, so the log said "Repaired: " with nothing after it."""
-    p = make_tiff(tmp_path / "plain.tif", "RGB", compression=None)
+    records the action, so the log said "Repaired: " with nothing after it.
+
+    The second screening is the part that matters now: it proves the repair
+    actually changed the codec, not merely that it reported one."""
+    p = make_tiff(tmp_path / "lossy.tif", "RGB", compression="jpeg")
     accepted, props = prescreener.screen_file(p)
-    assert props["repair_issues"] == [REPAIR_COMPRESS_LZW]
+    assert props["repair_issues"] == [REPAIR_UNSUPPORTED_COMPRESSION]
 
     ok, msg = repair_file(p, props["repair_issues"])
+    assert ok is True
+    assert "lzw compression applied" in msg
+
+    accepted, props = prescreener.screen_file(p)
+    assert accepted is True
+    assert props["repair_issues"] == []
+    assert props["format"] == "RGB 24-bit LZW"
+
+
+def test_legacy_compress_lzw_still_matches_and_repairs(tmp_path):
+    """"Compress LZW" is no longer raised, but a value stored by an older
+    version must keep repairing rather than falling through silently."""
+    p = make_tiff(tmp_path / "plain.tif", "RGB", compression=None)
+
+    ok, msg = repair_file(p, [REPAIR_COMPRESS_LZW])
     assert ok is True
     assert "lzw compression applied" in msg
 
@@ -95,7 +116,7 @@ def test_check_mbs_refuses_a_file_that_is_still_oversized(tmp_path, monkeypatch)
     monkeypatch.setattr(prescreener, "MAX_FILE_MB", 0.0001)
 
     accepted, props = prescreener.screen_file(p)
-    assert props["repair_issues"] == [REPAIR_COMPRESS_LZW, REPAIR_CHECK_MBS]
+    assert props["repair_issues"] == [REPAIR_CHECK_MBS]
 
     before = p.read_bytes()
     ok, msg = repair_file(p, props["repair_issues"])

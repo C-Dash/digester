@@ -65,10 +65,13 @@ def batch_with_issues(make_batch):
     root = make_batch("CDB260430-Test_batch")
     folder = root / "media" / "F1-Main-OF101"
     folder.mkdir(parents=True)
-    # Plain PDF -> Reject. Uncompressed RGBA TIFF -> Flatten + Compress LZW.
+    # Plain PDF -> Reject. JPEG-compressed RGBA TIFF -> Flatten +
+    # Unsupported Compression, so a two-code stored string is exercised
+    # end to end. (An *uncompressed* RGBA TIFF now yields Flatten alone —
+    # compression is no longer required of an otherwise clean file.)
     make_pdf(folder / "Main_Place-0001p0001-AM-OP55.pdf")
     make_tiff(folder / "Main_Place-0002p0001-VE-OP55.tif", "RGBA",
-              compression=None)
+              compression="jpeg")
 
     d = Digester(root, log=lambda *a, **k: None)
     d.load_or_initialize()

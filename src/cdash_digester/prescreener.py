@@ -8,7 +8,10 @@ or False (rejected). screen_file() is stateless — the scan pipeline
 Accepted formats
 ----------------
 - JPEG  : 24-bit RGB
-- TIFF  : 24-bit RGB or 8-bit grayscale, LZW compression
+- TIFF  : 24-bit RGB or 8-bit grayscale, in any lossless compression —
+          uncompressed, LZW, Deflate or PackBits. Compression is not required:
+          an uncompressed TIFF is a perfectly good archival master and is
+          accepted as-is. Only a lossy or exotic codec is an issue.
 - PDF   : PDF/A, but only the profiles in PDFA_ADMITTED — 1a, 1b, 2a, 2b, 2u
           and 4. Read from the XMP marker: both the part (pdfaid:part) and the
           conformance level, so 1b and 3b can be told apart. PDF/A-3 (any
@@ -35,7 +38,8 @@ Rejection criteria
 
 Repairable issues (see repair_media.py)
 ----------------------------------------
-- "Compress LZW" — TIFF with non-LZW compression
+- "Unsupported Compression" — TIFF in a lossy or exotic codec (JPEG-in-TIFF,
+  CCITT, …); repair re-saves it with LZW
 - "Flatten" — TIFF in RGBA, LA, or I;16 (16-bit grayscale) mode
 - "Check MBs" — oversized uncompressed TIFF, may fit once compressed
 
@@ -59,10 +63,12 @@ from typing import Optional, Tuple
 import filetype
 from PIL import Image
 from PIL.ExifTags import TAGS
+from PIL.TiffImagePlugin import COMPRESSION_INFO
 import fitz  # pymupdf
 
 from .constants import (
-    REPAIR_CHECK_MBS, REPAIR_COMPRESS_LZW, REPAIR_FLATTEN, REPAIR_REJECT,
+    REPAIR_CHECK_MBS, REPAIR_FLATTEN, REPAIR_REJECT,
+    REPAIR_UNSUPPORTED_COMPRESSION,
 )
 from .exiftool_util import read_tags
 # Importing pdf_util is also what silences MuPDF's console output — see there.
@@ -77,9 +83,47 @@ from .pdf_util import describe_pdf_defects
 MAX_FILE_MB = 100.0
 MAX_PDF_MB = 200.0
 MAX_MEGAPIXELS = 108_000_000   # 108 MP
-_TIFF_LZW = 5                   # TIFF compression tag value for LZW
+
+# TIFF compression, tag 259. Lossless passes; lossy or exotic is re-saved as
+# LZW by repair_media. Compression is not required — an uncompressed TIFF is a
+# valid archival master, and the tag is absent (None) in some writers' output,
+# which means the same thing as 1.
+_TIFF_UNCOMPRESSED = 1
+_TIFF_LZW = 5
+_TIFF_ADMITTED_COMPRESSION = frozenset({
+    _TIFF_UNCOMPRESSED,
+    _TIFF_LZW,
+    8,      # Adobe Deflate
+    32946,  # Deflate / ZIP
+    32773,  # PackBits
+})
+# Archivist-facing names, for the codecs likely to actually turn up. Anything
+# else falls back to Pillow's own table rather than a second copy of it
+# maintained here, so an exotic codec still names itself.
+_TIFF_COMPRESSION_LABELS = {
+    None: "uncompressed",
+    _TIFF_UNCOMPRESSED: "uncompressed",
+    _TIFF_LZW: "LZW",
+    8: "Deflate",
+    32946: "Deflate",
+    32773: "PackBits",
+    6: "JPEG",
+    7: "JPEG",
+    2: "CCITT",
+    3: "Group 3 fax",
+    4: "Group 4 fax",
+    34712: "JPEG 2000",
+}
 
 _ACCEPTED_SUFFIXES = {".jpg", ".jpeg", ".tif", ".tiff", ".pdf"}
+
+
+def _tiff_compression_label(value) -> str:
+    """Name tag 259 for display, falling back to Pillow's table so an
+    unrecognised codec still names itself rather than showing a bare number."""
+    if value in _TIFF_COMPRESSION_LABELS:
+        return _TIFF_COMPRESSION_LABELS[value]
+    return COMPRESSION_INFO.get(value, f"compression {value}")
 
 # PDF/A conformance level, in either element (<x:conformance>B</x:conformance>)
 # or attribute (conformance="B") form, whatever namespace prefix the file uses.
@@ -341,29 +385,33 @@ def screen_file(filepath: Path) -> Tuple[bool, dict]:
         props["repair_issues"] = [REPAIR_REJECT]
         return False, props
 
-    # For TIFFs: check compression before the size check so Compress LZW is
-    # recorded in repair_issues even when the file is also oversized.  PIL.open
-    # is lazy here — only the header is read, no pixel decode.
+    # For TIFFs: read the compression before the size check, because the size
+    # check needs to know whether the file is uncompressed. PIL.open is lazy
+    # here — only the header is read, no pixel decode.
     img = None
+    tiff_compression = None
     if suffix in (".tif", ".tiff"):
         try:
             img = Image.open(filepath)
             tag_v2 = getattr(img, "tag_v2", {})
-            if tag_v2.get(259) != _TIFF_LZW:
-                props["repair_issues"].append(REPAIR_COMPRESS_LZW)
+            tiff_compression = tag_v2.get(259)
+            if tiff_compression not in _TIFF_ADMITTED_COMPRESSION:
+                props["repair_issues"].append(REPAIR_UNSUPPORTED_COMPRESSION)
         except Exception:
             img = None  # open failure is surfaced in the main image path below
 
-    # File-size check. An oversized uncompressed TIFF isn't hard-rejected —
+    # File-size check. An oversized *uncompressed* TIFF isn't hard-rejected —
     # it may still come in under the limit once LZW-compressed, so it's
-    # flagged Check MBs and screening continues. Everything else oversized
-    # (compressed TIFF, JPEG, PDF) is an exclusive Reject.
+    # flagged Check MBs and screening continues. Everything else oversized is
+    # an exclusive Reject, including a TIFF that already carries a codec:
+    # re-encoding compressed data to LZW does not make it smaller.
     try:
         mb = filepath.stat().st_size / (1024 * 1024)
         props["file_size_mb"] = mb
         max_mb = MAX_PDF_MB if suffix == ".pdf" else MAX_FILE_MB
         if mb > max_mb:
-            if suffix in (".tif", ".tiff") and REPAIR_COMPRESS_LZW in props["repair_issues"]:
+            if (suffix in (".tif", ".tiff")
+                    and tiff_compression in (None, _TIFF_UNCOMPRESSED)):
                 props["repair_issues"].append(REPAIR_CHECK_MBS)
                 props["format_issues"].append(
                     f"{mb:.1f} MB — exceeds {max_mb} MB limit (uncompressed)"
@@ -452,6 +500,11 @@ def screen_file(filepath: Path) -> Tuple[bool, dict]:
         return False, props
 
     props["format"] = _MODE_DESCRIPTIONS.get(img.mode, img.mode)
+    if suffix in (".tif", ".tiff"):
+        # Name the compression too. Uncompressed and LZW are both accepted and
+        # are otherwise indistinguishable here — the mode description is the
+        # same for either — so without this the GUI cannot tell them apart.
+        props["format"] += f" {_tiff_compression_label(tiff_compression)}"
     if img.mode not in _CLEAN_MODES.get(suffix, set()):
         if suffix in (".tif", ".tiff") and img.mode in ("RGBA", "LA", "I;16"):
             props["repair_issues"].append(REPAIR_FLATTEN)
@@ -490,22 +543,21 @@ def screen_file(filepath: Path) -> Tuple[bool, dict]:
             props["format_issues"].append("Multi-frame TIFF is not accepted")
             return False, props
 
-        tag_v2 = getattr(img, "tag_v2", {})
-        compression = tag_v2.get(259)   # TIFF tag 259 = Compression
-
         # 32-bit float is non-repairable — return immediately.
         if img.mode == "F":
             props["format_issues"].append("32-bit float TIFFs are not accepted")
             props["repair_issues"] = [REPAIR_REJECT]
             return False, props
 
-        # Repairable checks — Compress LZW was already added to repair_issues
-        # before the size check.
-        if compression != _TIFF_LZW:
+        # The human-readable half of the compression check; the code itself was
+        # added to repair_issues before the size check. Lossless codecs say
+        # nothing here — they are accepted as they are.
+        if tiff_compression not in _TIFF_ADMITTED_COMPRESSION:
             props["format_issues"].append(
-                f"TIFF must use LZW compression (code {compression} found)"
+                f"TIFF compression not accepted: "
+                f"{_tiff_compression_label(tiff_compression)} "
+                f"— will be re-saved as LZW"
             )
-
 
         if props["repair_issues"]:
             return False, props
