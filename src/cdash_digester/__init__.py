@@ -1,3 +1,3 @@
 # cdash_digester package
-__version__    = "1.1.2"
-__build_date__ = "2026-08-14"
+__version__    = "1.2.0"
+__build_date__ = "2026-09-09"
