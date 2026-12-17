@@ -13,10 +13,11 @@ from .assignment import AssignmentService
 from .repair import RepairService
 from .reject import RejectService
 from .rotate import RotateService
+from .pdf_to_tiffs import PdfToTiffsService
 from .export import CatalogExportService
 
 __all__ = [
     "ValidationService", "ScreeningService", "ScanService",
     "AssignmentService", "RepairService", "RejectService", "RotateService",
-    "CatalogExportService",
+    "PdfToTiffsService", "CatalogExportService",
 ]

@@ -386,3 +386,20 @@ def test_main_window_has_remote_repo_in_digester_menu(qtbot, monkeypatch,
     texts = [a.text() for a in menu.actions()]
     assert texts[0] == "Remote Repo…"
     assert "not set" in win._act_remote.toolTip()
+
+
+def test_pdf_to_tiffs_action_is_in_media_menu_and_starts_disabled(
+        qtbot, monkeypatch, tmp_path):
+    _isolated_settings(monkeypatch, tmp_path)
+    from PySide6.QtWidgets import QMenu
+    from cdash_digester.gui.main_window import MainWindow
+    win = MainWindow()
+    qtbot.addWidget(win)
+    menu = next(m for m in win.findChildren(QMenu) if m.title() == "Media")
+    texts = [a.text() for a in menu.actions()]
+    assert texts.index("PDF to TIFFs") == texts.index("Rotate CCW") + 1
+    assert not win._act_pdf_to_tiffs.isEnabled()
+    # No PDFs in the loaded folder → stays disabled after a sync.
+    win._pdf_ids = set()
+    win._sync_actions()
+    assert not win._act_pdf_to_tiffs.isEnabled()

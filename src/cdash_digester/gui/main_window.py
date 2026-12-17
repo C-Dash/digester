@@ -49,6 +49,8 @@ class MainWindow(QMainWindow):
         # media_ids of the loaded folder that Rotate applies to, resolved once
         # per folder load so selection changes don't re-hit the DB.
         self._rotatable_ids: set = set()
+        # Same, for the PDFs that PDF to TIFFs applies to.
+        self._pdf_ids: set = set()
 
         self._build_ui()
         self._build_menus()
@@ -179,6 +181,11 @@ class MainWindow(QMainWindow):
             lambda: self._rotate_selected_media("ccw"))
         self._act_rotate_ccw.setEnabled(False)
         media_menu.addAction(self._act_rotate_ccw)
+
+        self._act_pdf_to_tiffs = QAction("PDF to TIFFs", self)
+        self._act_pdf_to_tiffs.triggered.connect(self._pdf_to_tiffs_selected)
+        self._act_pdf_to_tiffs.setEnabled(False)
+        media_menu.addAction(self._act_pdf_to_tiffs)
 
         # --- Digester ---
         digester_menu = mb.addMenu("Digester")
@@ -371,9 +378,11 @@ class MainWindow(QMainWindow):
                 if item_set_id is not None else [])
         # Resolve rotatability once per folder load; _sync_actions then just
         # intersects the selection against this set.
-        self._rotatable_ids = set(
-            self.digester.rotatable_media_ids([r.media_id for r in rows])
-        ) if rows else set()
+        ids = [r.media_id for r in rows]
+        self._rotatable_ids = (set(self.digester.rotatable_media_ids(ids))
+                               if rows else set())
+        self._pdf_ids = (set(self.digester.pdf_convertible_media_ids(ids))
+                         if rows else set())
         self.media_table.load_media(rows)
         self.thumbnail_pane.load_media(rows, self.batch_root)
 
@@ -515,6 +524,30 @@ class MainWindow(QMainWindow):
             skip_reason="not eligible for rotation",
         )
 
+    @Slot()
+    def _pdf_to_tiffs_selected(self):
+        # The action is disabled unless the selection holds a PDF.
+        if not self._batch_is_open():
+            return
+        pdfs = set(self.media_table.selected_media_ids()) & self._pdf_ids
+        if not pdfs:
+            return
+        resp = QMessageBox.question(
+            self, "PDF to TIFFs",
+            f"Convert {len(pdfs)} PDF(s) to one TIFF per page?\n\n"
+            "Each original PDF is moved to its folder's repaired/ subfolder.",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        if resp != QMessageBox.Yes:
+            return
+        self._run_media_op(
+            self.digester.pdf_convertible_media_ids,
+            self.digester.convert_pdfs_to_tiffs,
+            verb="Converting",
+            detail=" to TIFFs",
+            skip_reason="that are not PDFs",
+        )
+
     # --------------------------------------------------------------- helpers
 
     def _reload_folders(self):
@@ -574,15 +607,16 @@ class MainWindow(QMainWindow):
         self._sync_actions(busy)
 
     def _sync_actions(self, busy: bool = False):
-        """Re-derive the conditionally-enabled actions (CSV, Rotate CW/CCW).
+        """Re-derive the conditionally-enabled actions (CSV, Rotate CW/CCW,
+        PDF to TIFFs).
 
         The single place these conditions live, so they cannot drift apart.
         Everything else is blanket-gated by _set_busy; these two additionally
         depend on batch-ready and selection content respectively.
         """
         if busy:
-            for act in (self._act_csv,
-                        self._act_rotate_cw, self._act_rotate_ccw):
+            for act in (self._act_csv, self._act_rotate_cw,
+                        self._act_rotate_ccw, self._act_pdf_to_tiffs):
                 act.setEnabled(False)
             return
 
@@ -596,6 +630,7 @@ class MainWindow(QMainWindow):
         rotatable = bool(selected & self._rotatable_ids)
         self._act_rotate_cw.setEnabled(rotatable)
         self._act_rotate_ccw.setEnabled(rotatable)
+        self._act_pdf_to_tiffs.setEnabled(bool(selected & self._pdf_ids))
 
     def _run(self, fn, *args, on_finish=None, **kwargs):
         """Dispatch a digester operation to a background thread.

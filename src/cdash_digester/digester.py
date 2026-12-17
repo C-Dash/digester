@@ -42,7 +42,7 @@ from .validator import CDASHValidator, probe as probe_api
 from .services import (
     ScanService, ValidationService, ScreeningService,
     AssignmentService, RepairService, RejectService, RotateService,
-    CatalogExportService,
+    PdfToTiffsService, CatalogExportService,
 )
 
 
@@ -66,6 +66,7 @@ class Digester:
         self._repair = RepairService(self._session, self._scan)
         self._reject = RejectService(self._session, self._scan)
         self._rotate = RotateService(self._session, self._scan)
+        self._pdf_to_tiffs = PdfToTiffsService(self._session, self._scan)
         self._export = CatalogExportService(self._session)
 
     # ------------------------------------------------- session passthroughs
@@ -261,6 +262,14 @@ class Digester:
     def rotatable_media_ids(self, media_ids: List[int]) -> List[int]:
         """Subset of media_ids eligible for rotation (JPEG/TIFF, not Reject)."""
         return self._rotate.rotatable_media_ids(media_ids)
+
+    def convert_pdfs_to_tiffs(self, media_ids: List[int]):
+        """Replace each selected PDF with one TIFF per page (Media > PDF to TIFFs)."""
+        self._pdf_to_tiffs.convert_media_files(media_ids)
+
+    def pdf_convertible_media_ids(self, media_ids: List[int]) -> List[int]:
+        """Subset of media_ids that PDF to TIFFs applies to (any PDF)."""
+        return self._pdf_to_tiffs.convertible_media_ids(media_ids)
 
     def pdf_media_ids(self, media_ids: List[int]) -> List[int]:
         """Subset of media_ids that are PDFs — a PDF is always its own document."""

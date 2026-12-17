@@ -201,6 +201,10 @@ then surprises you at thumbnail time. It costs ~10–20 ms per PDF (even for a
 | `Check MBs` | Uncompressed TIFF exceeds the size limit | Yes — compressed into a buffer and re-measured; committed only if it now fits, otherwise **refused** and the file left untouched. Stands alone (it used to be paired with `Compress LZW`) |
 | `Reject` | Unsupported file type, multi-frame TIFF, PDF outside `PDFA_ADMITTED`, or any other oversized/wrong-format file | **No** — must be handled manually via the Reject action |
 
+A Reject-flagged PDF (non-PDF/A, or a declined profile) has a second way out:
+**Media > PDF to TIFFs** replaces it with one TIFF per page. See "PDF to TIFFs"
+at the end of this file.
+
 For a multi-frame TIFF, unsupported file type, or any hard size-limit rejection, `repair_issues` is set to `["Reject"]` only — any other issues detected for that file are discarded in favor of the single `Reject` code.
 
 ### TIFF compression is optional
@@ -722,3 +726,63 @@ The API root is no longer hard-coded.
 `cdash_place_cache`/`cdash_folder_cache` are keyed only by Omeka ID, so rows
 cached from the previous server would otherwise be reused with no network
 call. This includes places cached with blank coordinates before this change.
+
+# PDF to TIFFs (Media menu, December 2026)
+
+`repair_media.pdf_to_tiffs` (via `services/pdf_to_tiffs.py`, Digester
+`convert_pdfs_to_tiffs`/`pdf_convertible_media_ids`) replaces a PDF with one LZW
+TIFF per page. It is optional and user-initiated, not driven by
+`repair_issues`, and is enabled for **any PDF**, including Reject-flagged ones:
+converting a non-PDF/A PDF to TIFF masters is the remedy for it.
+
+**Extract or render, per page.** A page is *extracted* (decoded with
+`fitz.Pixmap(doc, xref)`, at native resolution, never upsampled) only when it
+is just one scanned image:
+- exactly one image, covering ≥95% of the page
+- no vector drawings
+- no visible text (render mode 3, the usual OCR layer, is allowed)
+- an upright, unflipped placement, and not a stencil mask
+
+As a safety net, the extracted pixels are compared with a small render of the
+same area, and the page is rendered instead if they disagree.
+
+Every other page is *rendered* at **300 dpi of its own size**. `/Rotate` is
+honoured on both paths, so landscape stays landscape.
+
+**20 MP cap.** No output exceeds 20 MP: a rendered page's dpi is lowered just
+enough to fit, and an extracted image is downsampled (LANCZOS). 11×17" at
+300 dpi is 16.8 MP, so every page up to tabloid keeps 300 dpi. The TIFF dpi tag
+records the effective resolution. A neutral RGB result is stored as `L`.
+
+**Naming.**
+- A canonical PDF stem `Slug-0027p0001-VE-OP55` gives
+  `Slug-0027p0001…p000N-VE-OP55.tif`. The PDF was its document's only media,
+  so those pages are free, and the rescan reads them back as the **same
+  document** (same `batch_doc_id`) with N pages.
+- Any other stem gets `-pg0001…`, which neither `_MEDIA_RE` nor `_CAPTURE_RE`
+  matches. Those files register as not name-ready, like the PDF was, and are
+  finished with Assign Metadata.
+
+**Atomic.** All pages are written to `repaired/.p2t/` as `0001.tif`, … and
+take their real names only when moved in. The scanner only reads a media
+folder's top-level files, so it never sees them there. The PDF is then backed
+up to `repaired/`, the TIFFs moved in and the PDF removed.
+
+The staging names are short on purpose: Windows without long-path support
+refuses paths over 260 characters. Staging under the final names one folder
+deeper failed on a real batch (a 265-character staging path, for a final path
+of 238).
+
+Any failure before the move leaves the folder byte-identical: a target name
+that already exists, an unreadable or encrypted PDF, or a page over
+`MAX_FILE_MB`. A failure during the move is rolled back.
+
+One `repair_reject.csv` row is written, with `Repaired: converted PDF to N
+TIFF(s) (extracted k, rendered m, <dpi>)`. It counts as a repair.
+
+**Measured on `CDB260909-Test_batch`.** All 8 PDFs converted, and every output
+screens as accepted. Composed documents (text with inset photos) render; the
+one true scan PDF (2552×3300 full-page images) was extracted page for page.
+The 107 MB, 14-page PDF converted in about 4 s.
+
+CLI: `python -m cdash_digester.repair_media <file.pdf> pdf_to_tiffs`.

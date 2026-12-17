@@ -37,6 +37,7 @@ user-initiated action, not driven by repair_issues:
 import argparse
 import csv
 import io
+import math
 import shutil
 import sys
 from pathlib import Path
@@ -51,6 +52,7 @@ from .constants import (
     normalize_repair_issue,
 )
 from .models import REPAIR_ISSUE_SEP
+from .naming import DOC_INDEX_DELIM, parse_media_name
 from .exiftool_util import read_tags, write_orientation
 
 # repair_reject.csv column headers and the Repair_Action values that carry
@@ -410,6 +412,291 @@ def rotate_file(
                                                   format_issues)
 
 
+# ---------------------------------------------------------------------------
+# PDF to TIFFs (Media > PDF to TIFFs)
+# ---------------------------------------------------------------------------
+# Optional, user-initiated: replaces a PDF with one TIFF per page, which the
+# next rescan reads as a single image document of N pages. Allowed on any
+# readable PDF — including a Reject-flagged non-PDF/A one, for which this is
+# the remedy.
+#
+# Pixel size: a page that is a single scanned image is *extracted* at its
+# native resolution (never upsampled); any other page is *rendered* at 300 dpi
+# of its own size. Either way the output is capped at 20 MP — 11x17" at
+# 300 dpi is 16.8 MP, so only sheets larger than that lose resolution.
+
+PDF_TIFF_DPI = 300
+PDF_TIFF_MAX_PIXELS = 20_000_000
+
+# The extracted image must cover this much of the page to count as "the page".
+_PDF_TIFF_MIN_COVERAGE = 0.95
+# Mean absolute difference (0-255, grayscale) allowed between an extracted
+# image and a small render of the same area. Catches what the PDF does to an
+# image at display time that decoding the raw stream does not reproduce
+# (Decode-array inversion, stencil masks, colour transforms, placement).
+_PDF_TIFF_MAX_EXTRACT_DIFF = 24.0
+_PDF_TIFF_CHECK_WIDTH = 160            # px, width of the comparison render
+
+# Kept short, and pages are staged as 0001.tif, … rather than under their
+# final names: the staging path is the longest one this function writes, and
+# Windows without long-path support refuses anything over 260 characters.
+# Staging under the final names added the folder's length to the name's and
+# failed on real batches whose final paths fit comfortably.
+_PDF_TIFF_STAGING = ".p2t"
+
+
+def _pdf_tiff_names(pdf_path: Path, n_pages: int) -> List[str]:
+    """Output filenames for each page, in page order.
+
+    A canonical PDF stem keeps its doc index, doc type and place, varying only
+    the page number, so the rescan reads the TIFFs as the same document with
+    pages 1..N (the PDF was the document's only media, so those page numbers
+    are free). Any other stem gets a "-pg<n>" suffix that neither the indexed
+    nor the capture pattern matches: the TIFFs register as not name-ready,
+    exactly as the PDF they came from, and are finished via Assign Metadata.
+    """
+    parsed = parse_media_name(pdf_path.stem)
+    names = []
+    for n in range(1, n_pages + 1):
+        if parsed:
+            stem = (f"{parsed['place_slug']}{DOC_INDEX_DELIM}"
+                    f"{parsed['doc_index']:04d}p{n:04d}")
+            if parsed["doc_type"]:
+                stem += f"-{parsed['doc_type']}"
+            if parsed["place_id"] is not None:
+                stem += f"-OP{parsed['place_id']}"
+        else:
+            stem = f"{pdf_path.stem}-pg{n:04d}"
+        names.append(stem + ".tif")
+    return names
+
+
+def _render_dpi(width_pt: float, height_pt: float) -> float:
+    """300 dpi of the page's own size, lowered only as needed to fit 20 MP."""
+    area_in2 = (width_pt / 72.0) * (height_pt / 72.0)
+    if area_in2 <= 0:
+        return float(PDF_TIFF_DPI)
+    cap = math.sqrt(PDF_TIFF_MAX_PIXELS / area_in2) * 0.999   # rounding margin
+    return min(float(PDF_TIFF_DPI), cap)
+
+
+def _cap_pixels(img: "Image.Image") -> "Image.Image":
+    w, h = img.size
+    if w * h <= PDF_TIFF_MAX_PIXELS:
+        return img
+    f = math.sqrt(PDF_TIFF_MAX_PIXELS / (w * h)) * 0.999
+    return img.resize((max(1, int(w * f)), max(1, int(h * f))),
+                      Image.LANCZOS)
+
+
+def _pixmap_to_pil(pix) -> "Image.Image":
+    """A MuPDF pixmap as a PIL image in L or RGB, alpha dropped."""
+    import fitz
+    if pix.alpha:
+        pix = fitz.Pixmap(pix, 0)
+    if pix.n not in (1, 3):
+        pix = fitz.Pixmap(fitz.csRGB, pix)
+    mode = "L" if pix.n == 1 else "RGB"
+    return Image.frombytes(mode, (pix.width, pix.height), pix.samples)
+
+
+def _neutral_to_gray(img: "Image.Image") -> "Image.Image":
+    """RGB whose three channels are identical is stored as L (a third the size)."""
+    if img.mode != "RGB":
+        return img
+    from PIL import ImageChops
+    r, g, b = img.split()
+    if (ImageChops.difference(r, g).getbbox() is None
+            and ImageChops.difference(g, b).getbbox() is None):
+        return r
+    return img
+
+
+def _mean_abs_diff(a: "Image.Image", b: "Image.Image") -> float:
+    from PIL import ImageChops, ImageStat
+    a = a.convert("L")
+    b = b.convert("L").resize(a.size, Image.BILINEAR)
+    return ImageStat.Stat(ImageChops.difference(a, b)).mean[0]
+
+
+def _try_extract(doc, page) -> Optional[Tuple["Image.Image", float]]:
+    """(image, dpi) if the page is one upright full-page image, else None."""
+    import fitz
+    infos = page.get_image_info(xrefs=True)
+    if len(infos) != 1 or not infos[0].get("xref"):
+        return None
+    info = infos[0]
+    xref = info["xref"]
+
+    # Coverage — bbox is in unrotated space; area is rotation-invariant.
+    bbox = fitz.Rect(info["bbox"])
+    page_area = abs(page.rect)
+    if page_area <= 0 or abs(bbox & page.cropbox) / page_area < _PDF_TIFF_MIN_COVERAGE:
+        return None
+    # Anything drawn on top, or any visible text (render mode 3 = invisible,
+    # the usual OCR layer), would be lost by taking the image alone.
+    if page.get_drawings():
+        return None
+    if any(span.get("type") != 3 for span in page.get_texttrace()):
+        return None
+    # Only an upright, unflipped placement; anything else is rendered.
+    a, b, c, d, _e, _f = info["transform"]
+    if abs(b) > 1e-6 or abs(c) > 1e-6 or a <= 0 or d <= 0:
+        return None
+    # A stencil mask paints a fill colour through the image; not a picture.
+    if doc.xref_get_key(xref, "ImageMask")[1] == "true":
+        return None
+
+    try:
+        img = _pixmap_to_pil(fitz.Pixmap(doc, xref))
+    except Exception:
+        return None
+    if page.rotation:
+        img = img.rotate(-page.rotation, expand=True)   # /Rotate is clockwise
+
+    # Safety net: the extracted pixels must look like what the PDF displays.
+    clip = bbox * page.rotation_matrix
+    scale = _PDF_TIFF_CHECK_WIDTH / max(clip.width, 1)
+    check = page.get_pixmap(matrix=fitz.Matrix(scale, scale), clip=clip,
+                            alpha=False)
+    if _mean_abs_diff(_pixmap_to_pil(check), img) > _PDF_TIFF_MAX_EXTRACT_DIFF:
+        return None
+
+    img = _cap_pixels(img)
+    dpi = img.width / (clip.width / 72.0)
+    return img, dpi
+
+
+def _page_to_image(doc, page) -> Tuple["Image.Image", float, bool]:
+    """(image, dpi, extracted) for one page."""
+    import fitz
+    got = _try_extract(doc, page)
+    if got is not None:
+        img, dpi = got
+        return _neutral_to_gray(img), dpi, True
+    dpi = _render_dpi(page.rect.width, page.rect.height)
+    zoom = dpi / 72.0
+    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
+    img = _cap_pixels(_pixmap_to_pil(pix))
+    return _neutral_to_gray(img), dpi, False
+
+
+def pdf_to_tiffs(
+    filepath: Path,
+    catalog_path: Path = None,
+    repair_issues: str | Iterable[str] | None = None,
+    format_issues: str = "",
+) -> Tuple[bool, str, List[Path]]:
+    """Replace a PDF with one LZW TIFF per page.
+
+    All pages are written to a staging folder first; only when every page has
+    succeeded is the PDF backed up to repaired/, the TIFFs moved into the
+    media folder and the PDF removed. Any failure leaves the folder exactly
+    as it was. Returns (success, message, new_tiff_paths).
+    """
+    import fitz
+    from .pdf_util import drain_pdf_messages
+
+    issues = parse_repair_issues(repair_issues)
+
+    def _fail(msg):
+        return (False, msg + _append_repair_reject_csv(
+            catalog_path, filepath, issues, msg, format_issues), [])
+
+    if filepath.suffix.lower() != ".pdf":
+        return _fail("PDF to TIFFs applies to PDF files only")
+
+    try:
+        doc = fitz.open(str(filepath))
+    except Exception as exc:
+        drain_pdf_messages()
+        return _fail(f"Cannot open PDF: {exc}")
+
+    folder = filepath.parent
+    repaired_dir = folder / "repaired"
+    staging = repaired_dir / _PDF_TIFF_STAGING
+    try:
+        if doc.needs_pass:
+            return _fail("Cannot convert an encrypted PDF")
+        if doc.page_count == 0:
+            return _fail("PDF has no pages")
+
+        names = _pdf_tiff_names(filepath, doc.page_count)
+        clashes = [n for n in names if (folder / n).exists()]
+        if clashes:
+            return _fail("Cannot convert — target file(s) already exist: "
+                         + ", ".join(clashes[:3])
+                         + (" …" if len(clashes) > 3 else ""))
+
+        if staging.exists():
+            shutil.rmtree(staging)
+        staging.mkdir(parents=True)
+
+        extracted = rendered = 0
+        dpis = []
+        for i, name in enumerate(names):
+            page = doc.load_page(i)
+            img, dpi, was_extracted = _page_to_image(doc, page)
+            extracted += was_extracted
+            rendered += not was_extracted
+            dpis.append(dpi)
+            out = staging / _staged_name(i)
+            img.save(
+                str(out), compression="tiff_lzw",
+                dpi=(round(dpi, 2), round(dpi, 2)),
+                tiffinfo={
+                    270: f"Page {i + 1} of {len(names)} from {filepath.name}",
+                    305: f"CDASH Digester {_app_version()}",
+                },
+            )
+            size_mb = out.stat().st_size / (1024 * 1024)
+            if size_mb > prescreener.MAX_FILE_MB:
+                raise ValueError(
+                    f"page {i + 1} is {size_mb:.1f} MB, over the "
+                    f"{prescreener.MAX_FILE_MB:.0f} MB limit")
+    except Exception as exc:
+        shutil.rmtree(staging, ignore_errors=True)
+        return _fail(f"Cannot convert PDF: {exc}")
+    finally:
+        doc.close()
+        defects = drain_pdf_messages()
+
+    # Commit: back up the PDF, move the pages in, remove the PDF.
+    moved: List[Path] = []
+    try:
+        shutil.copy2(str(filepath), str(repaired_dir / filepath.name))
+        for i, name in enumerate(names):
+            target = folder / name
+            shutil.move(str(staging / _staged_name(i)), str(target))
+            moved.append(target)
+        filepath.unlink()
+    except Exception as exc:
+        for p in moved:
+            p.unlink(missing_ok=True)
+        shutil.rmtree(staging, ignore_errors=True)
+        return _fail(f"Cannot commit conversion: {exc}")
+    shutil.rmtree(staging, ignore_errors=True)
+
+    lo, hi = min(dpis), max(dpis)
+    dpi_text = f"{lo:.0f} dpi" if round(lo) == round(hi) else f"{lo:.0f}–{hi:.0f} dpi"
+    msg = (f"{REPAIR_REJECT_ACTION_REPAIRED_PREFIX}converted PDF to "
+           f"{len(names)} TIFF(s) (extracted {extracted}, rendered {rendered}, "
+           f"{dpi_text})")
+    if defects:
+        msg += " [PDF structure: " + "; ".join(defects) + "]"
+    return True, msg + _append_repair_reject_csv(
+        catalog_path, filepath, issues, msg, format_issues), moved
+
+
+def _staged_name(index: int) -> str:
+    return f"{index + 1:04d}.tif"
+
+
+def _app_version() -> str:
+    from . import __version__
+    return __version__
+
+
 def main():
     # python -m cdash_digester.repair_media ".\CDB260430-Test_batch\media\F6-Mass_Ave_Quincy_Central_Sqs_Views_Both_Sides-OF43111\Mass_Ave_0027p0001-VE-OP43296.tif" flatten compress_lzw
 
@@ -419,7 +706,8 @@ def main():
     parser.add_argument("filepath", help="Path to the media file to repair")
     parser.add_argument(
         "issues", nargs="+",
-        help="Issue codes to fix (e.g. flatten compress_lzw)"
+        help="Issue codes to fix (e.g. flatten compress_lzw), or "
+             "pdf_to_tiffs alone to convert a PDF to one TIFF per page"
     )
     args = parser.parse_args()
 
@@ -427,6 +715,14 @@ def main():
     if not filepath.exists():
         print(f"Error: file not found: {filepath}", file=sys.stderr)
         sys.exit(1)
+
+    if [i.lower() for i in args.issues] == ["pdf_to_tiffs"]:
+        # python -m cdash_digester.repair_media <file.pdf> pdf_to_tiffs
+        success, message, paths = pdf_to_tiffs(filepath)
+        print(message)
+        for p in paths:
+            print(f"  {p.name}")
+        sys.exit(0 if success else 1)
 
     success, message = repair_file(filepath, args.issues)
     print(message)
