@@ -403,3 +403,21 @@ def test_pdf_to_tiffs_action_is_in_media_menu_and_starts_disabled(
     win._pdf_ids = set()
     win._sync_actions()
     assert not win._act_pdf_to_tiffs.isEnabled()
+
+
+def test_pdf_to_tiffs_disabled_with_a_reason_for_a_not_ready_pdf(
+        qtbot, monkeypatch, tmp_path):
+    _isolated_settings(monkeypatch, tmp_path)
+    from cdash_digester.gui.main_window import MainWindow
+    win = MainWindow()
+    qtbot.addWidget(win)
+    monkeypatch.setattr(win.media_table, "selected_media_ids", lambda: [7])
+    win._all_pdf_ids = {7}
+    win._pdf_ids = set()                      # a PDF, but its name isn't ready
+    win._sync_actions()
+    assert not win._act_pdf_to_tiffs.isEnabled()
+    assert "Assign Metadata" in win._act_pdf_to_tiffs.toolTip()
+    win._pdf_ids = {7}                        # ready → enabled, plain tip
+    win._sync_actions()
+    assert win._act_pdf_to_tiffs.isEnabled()
+    assert "Assign Metadata" not in win._act_pdf_to_tiffs.toolTip()

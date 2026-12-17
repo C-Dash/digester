@@ -202,7 +202,8 @@ then surprises you at thumbnail time. It costs ~10–20 ms per PDF (even for a
 | `Reject` | Unsupported file type, multi-frame TIFF, PDF outside `PDFA_ADMITTED`, or any other oversized/wrong-format file | **No** — must be handled manually via the Reject action |
 
 A Reject-flagged PDF (non-PDF/A, or a declined profile) has a second way out:
-**Media > PDF to TIFFs** replaces it with one TIFF per page. See "PDF to TIFFs"
+**Media > PDF to TIFFs** replaces it with one TIFF per page, once the PDF's
+name is ready (Assign Metadata first). See "PDF to TIFFs"
 at the end of this file.
 
 For a multi-frame TIFF, unsupported file type, or any hard size-limit rejection, `repair_issues` is set to `["Reject"]` only — any other issues detected for that file are discarded in favor of the single `Reject` code.
@@ -732,8 +733,10 @@ call. This includes places cached with blank coordinates before this change.
 `repair_media.pdf_to_tiffs` (via `services/pdf_to_tiffs.py`, Digester
 `convert_pdfs_to_tiffs`/`pdf_convertible_media_ids`) replaces a PDF with one LZW
 TIFF per page. It is optional and user-initiated, not driven by
-`repair_issues`, and is enabled for **any PDF**, including Reject-flagged ones:
-converting a non-PDF/A PDF to TIFF masters is the remedy for it.
+`repair_issues`. It is enabled for any PDF **whose name is ready**
+(`name_ready`), including Reject-flagged ones: converting a non-PDF/A PDF to
+TIFF masters is the remedy for it, and name readiness is judged independently
+of format screening.
 
 **Extract or render, per page.** A page is *extracted* (decoded with
 `fitz.Pixmap(doc, xref)`, at native resolution, never upsampled) only when it
@@ -754,14 +757,26 @@ enough to fit, and an extracted image is downsampled (LANCZOS). 11×17" at
 300 dpi is 16.8 MP, so every page up to tabloid keeps 300 dpi. The TIFF dpi tag
 records the effective resolution. A neutral RGB result is stored as `L`.
 
-**Naming.**
-- A canonical PDF stem `Slug-0027p0001-VE-OP55` gives
-  `Slug-0027p0001…p000N-VE-OP55.tif`. The PDF was its document's only media,
-  so those pages are free, and the rescan reads them back as the **same
-  document** (same `batch_doc_id`) with N pages.
-- Any other stem gets `-pg0001…`, which neither `_MEDIA_RE` nor `_CAPTURE_RE`
-  matches. Those files register as not name-ready, like the PDF was, and are
-  finished with Assign Metadata.
+**Naming: a ready name is required.** A PDF stem `Slug-0027p0001-VE-OP55`
+gives `Slug-0027p0001…p000N-VE-OP55.tif`. The PDF was its document's only
+media, so those pages are free, and the rescan reads them back as the **same
+document** (same `batch_doc_id`) with N pages, already name-ready.
+
+A PDF without a ready name is refused, and left untouched. It must first get a
+doc index, doc type and place through Assign Metadata, which works on a lone PDF
+of any format. In the GUI the action stays disabled, with a tooltip saying so;
+`pdf_to_tiffs` itself also refuses a stem lacking any of the tokens
+(`_ready_pdf_name`), and the service checks `name_ready` (which adds place
+validation).
+
+This replaced a `-pg0001…` fallback for other stems. On a real batch it turned
+`images_in_pdf-VE-OP43287.pdf` into `images_in_pdf-VE-OP43287-pg0001.tif`: the
+page number came after `-OP<id>`, the tokens the name did carry were stranded,
+and every page had to be finished by hand.
+
+Other repairs (Flatten, Unsupported Compression, Check MBs, Rotate) do **not**
+require a ready name: they rewrite pixels in place and never choose a filename,
+and the next scan names the file as usual.
 
 **Atomic.** All pages are written to `repaired/.p2t/` as `0001.tif`, … and
 take their real names only when moved in. The scanner only reads a media

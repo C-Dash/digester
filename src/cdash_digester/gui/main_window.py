@@ -50,7 +50,8 @@ class MainWindow(QMainWindow):
         # per folder load so selection changes don't re-hit the DB.
         self._rotatable_ids: set = set()
         # Same, for the PDFs that PDF to TIFFs applies to.
-        self._pdf_ids: set = set()
+        self._pdf_ids: set = set()          # name-ready PDFs: convertible
+        self._all_pdf_ids: set = set()      # every PDF, ready or not
 
         self._build_ui()
         self._build_menus()
@@ -155,6 +156,8 @@ class MainWindow(QMainWindow):
 
         # --- Media ---
         media_menu = mb.addMenu("Media")
+        # PDF to TIFFs explains itself in a tooltip when it is disabled.
+        media_menu.setToolTipsVisible(True)
         self._act_assign = QAction("Assign Metadata…", self)
         self._act_assign.triggered.connect(self._assign_metadata)
         self._act_assign.setEnabled(False)
@@ -383,6 +386,8 @@ class MainWindow(QMainWindow):
                                if rows else set())
         self._pdf_ids = (set(self.digester.pdf_convertible_media_ids(ids))
                          if rows else set())
+        self._all_pdf_ids = (set(self.digester.pdf_media_ids(ids))
+                             if rows else set())
         self.media_table.load_media(rows)
         self.thumbnail_pane.load_media(rows, self.batch_root)
 
@@ -526,7 +531,7 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def _pdf_to_tiffs_selected(self):
-        # The action is disabled unless the selection holds a PDF.
+        # The action is disabled unless the selection holds a name-ready PDF.
         if not self._batch_is_open():
             return
         pdfs = set(self.media_table.selected_media_ids()) & self._pdf_ids
@@ -545,7 +550,7 @@ class MainWindow(QMainWindow):
             self.digester.convert_pdfs_to_tiffs,
             verb="Converting",
             detail=" to TIFFs",
-            skip_reason="that are not PDFs",
+            skip_reason="that are not PDFs with ready names",
         )
 
     # --------------------------------------------------------------- helpers
@@ -630,7 +635,15 @@ class MainWindow(QMainWindow):
         rotatable = bool(selected & self._rotatable_ids)
         self._act_rotate_cw.setEnabled(rotatable)
         self._act_rotate_ccw.setEnabled(rotatable)
-        self._act_pdf_to_tiffs.setEnabled(bool(selected & self._pdf_ids))
+        convertible = bool(selected & self._pdf_ids)
+        self._act_pdf_to_tiffs.setEnabled(convertible)
+        if not convertible and selected & self._all_pdf_ids:
+            tip = ("The selected PDF's name is not ready: use Assign Metadata "
+                   "to give it a document index, doc type and place first.")
+        else:
+            tip = "Replace each selected PDF with one TIFF per page."
+        self._act_pdf_to_tiffs.setToolTip(tip)
+        self._act_pdf_to_tiffs.setStatusTip(tip)
 
     def _run(self, fn, *args, on_finish=None, **kwargs):
         """Dispatch a digester operation to a background thread.

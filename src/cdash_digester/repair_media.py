@@ -445,30 +445,43 @@ _PDF_TIFF_CHECK_WIDTH = 160            # px, width of the comparison render
 _PDF_TIFF_STAGING = ".p2t"
 
 
+PDF_NAME_NOT_READY_NOTE = (
+    "PDF name is not ready — give it a document index, doc type and place "
+    "with Assign Metadata before converting it to TIFFs")
+
+
+def _ready_pdf_name(pdf_path: Path):
+    """The parsed stem if it carries every naming token, else None.
+
+    The file-level half of name_ready: doc index, page, doc type and place ID
+    are all present. Whether the place validated is the DB's business
+    (PdfToTiffsService checks name_ready); this function stays DB-free.
+    """
+    parsed = parse_media_name(pdf_path.stem)
+    if not parsed or not parsed["doc_type"] or parsed["place_id"] is None:
+        return None
+    return parsed
+
+
 def _pdf_tiff_names(pdf_path: Path, n_pages: int) -> List[str]:
     """Output filenames for each page, in page order.
 
-    A canonical PDF stem keeps its doc index, doc type and place, varying only
-    the page number, so the rescan reads the TIFFs as the same document with
-    pages 1..N (the PDF was the document's only media, so those page numbers
-    are free). Any other stem gets a "-pg<n>" suffix that neither the indexed
-    nor the capture pattern matches: the TIFFs register as not name-ready,
-    exactly as the PDF they came from, and are finished via Assign Metadata.
+    Only a ready PDF name is converted (see _ready_pdf_name), so every output
+    keeps the PDF's doc index, doc type and place, varying only the page
+    number. The rescan reads the TIFFs as the same document with pages 1..N —
+    the PDF was the document's only media, so those page numbers are free.
+
+    A not-ready name used to get a "-pg<n>" suffix; that stranded the tokens
+    the name did carry (images_in_pdf-VE-OP43287-pg0001) and left every page
+    to be finished by hand, so it is refused instead.
     """
-    parsed = parse_media_name(pdf_path.stem)
-    names = []
-    for n in range(1, n_pages + 1):
-        if parsed:
-            stem = (f"{parsed['place_slug']}{DOC_INDEX_DELIM}"
-                    f"{parsed['doc_index']:04d}p{n:04d}")
-            if parsed["doc_type"]:
-                stem += f"-{parsed['doc_type']}"
-            if parsed["place_id"] is not None:
-                stem += f"-OP{parsed['place_id']}"
-        else:
-            stem = f"{pdf_path.stem}-pg{n:04d}"
-        names.append(stem + ".tif")
-    return names
+    parsed = _ready_pdf_name(pdf_path)
+    if parsed is None:
+        raise ValueError(PDF_NAME_NOT_READY_NOTE)
+    return [f"{parsed['place_slug']}{DOC_INDEX_DELIM}"
+            f"{parsed['doc_index']:04d}p{n:04d}"
+            f"-{parsed['doc_type']}-OP{parsed['place_id']}.tif"
+            for n in range(1, n_pages + 1)]
 
 
 def _render_dpi(width_pt: float, height_pt: float) -> float:
@@ -605,6 +618,8 @@ def pdf_to_tiffs(
 
     if filepath.suffix.lower() != ".pdf":
         return _fail("PDF to TIFFs applies to PDF files only")
+    if _ready_pdf_name(filepath) is None:
+        return _fail(PDF_NAME_NOT_READY_NOTE)
 
     try:
         doc = fitz.open(str(filepath))

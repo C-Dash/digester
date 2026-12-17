@@ -268,7 +268,7 @@ class Digester:
         self._pdf_to_tiffs.convert_media_files(media_ids)
 
     def pdf_convertible_media_ids(self, media_ids: List[int]) -> List[int]:
-        """Subset of media_ids that PDF to TIFFs applies to (any PDF)."""
+        """Subset of media_ids that PDF to TIFFs applies to: name-ready PDFs."""
         return self._pdf_to_tiffs.convertible_media_ids(media_ids)
 
     def pdf_media_ids(self, media_ids: List[int]) -> List[int]:

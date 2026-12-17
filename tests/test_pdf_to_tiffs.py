@@ -21,6 +21,7 @@ from cdash_digester.repair_media import (
 from conftest import FakeValidator, make_tiff, place_props
 
 LETTER = (612, 792)
+READY = "Main-0001p0001-VE-OP55.pdf"   # a ready name: converts
 
 
 def _scan_png(w, h, mode="L"):
@@ -90,7 +91,7 @@ def test_vector_pages_render_at_300_dpi_in_their_own_orientation(tmp_path):
 
 
 def test_tabloid_keeps_300_dpi_and_larger_sheets_are_capped(tmp_path):
-    pdf = _pdf(tmp_path / "x.pdf", [_sized(_text_page, 11 * 72, 17 * 72),
+    pdf = _pdf(tmp_path / READY, [_sized(_text_page, 11 * 72, 17 * 72),
                                     _sized(_text_page, 24 * 72, 36 * 72)])
     ok, msg, (tabloid, drawing) = pdf_to_tiffs(pdf)
     assert ok, msg
@@ -104,7 +105,7 @@ def test_tabloid_keeps_300_dpi_and_larger_sheets_are_capped(tmp_path):
 # ------------------------------------------------------- extract vs render
 
 def test_full_page_scan_is_extracted_at_native_resolution(tmp_path):
-    pdf = _pdf(tmp_path / "x.pdf", [_scan_page()])
+    pdf = _pdf(tmp_path / READY, [_scan_page()])
     ok, msg, (path,) = pdf_to_tiffs(pdf)
     assert ok, msg
     im = _open(path)
@@ -115,7 +116,7 @@ def test_full_page_scan_is_extracted_at_native_resolution(tmp_path):
 
 
 def test_extracted_scan_over_20mp_is_downsampled(tmp_path):
-    pdf = _pdf(tmp_path / "x.pdf", [_scan_page(5100, 6600, ocr=False)])
+    pdf = _pdf(tmp_path / READY, [_scan_page(5100, 6600, ocr=False)])
     ok, msg, (path,) = pdf_to_tiffs(pdf)
     assert ok, msg
     im = _open(path)
@@ -125,7 +126,7 @@ def test_extracted_scan_over_20mp_is_downsampled(tmp_path):
 
 
 def test_colour_scan_is_extracted_as_rgb(tmp_path):
-    pdf = _pdf(tmp_path / "x.pdf", [_scan_page(mode="RGB")])
+    pdf = _pdf(tmp_path / READY, [_scan_page(mode="RGB")])
     ok, msg, (path,) = pdf_to_tiffs(pdf)
     assert ok and "extracted 1" in msg
     assert _open(path).mode == "RGB"
@@ -135,7 +136,7 @@ def test_rotated_scan_page_is_extracted_upright_as_displayed(tmp_path):
     def build(page):
         _scan_page()(page)
         page.set_rotation(90)
-    pdf = _pdf(tmp_path / "x.pdf", [build])
+    pdf = _pdf(tmp_path / READY, [build])
     ok, msg, (path,) = pdf_to_tiffs(pdf)
     assert ok and "extracted 1" in msg
     im = _open(path)
@@ -149,7 +150,7 @@ def test_scan_with_a_drawing_on_top_is_rendered(tmp_path):
     def build(page):
         _scan_page()(page)
         page.draw_line((0, 0), (600, 700))
-    ok, msg, (path,) = pdf_to_tiffs(_pdf(tmp_path / "x.pdf", [build]))
+    ok, msg, (path,) = pdf_to_tiffs(_pdf(tmp_path / READY, [build]))
     assert ok and "rendered 1" in msg
     assert _open(path).size == (2550, 3300)
 
@@ -158,20 +159,20 @@ def test_scan_with_visible_text_is_rendered(tmp_path):
     def build(page):
         _scan_page(ocr=False)(page)
         page.insert_text((72, 72), "visible caption")
-    ok, msg, _ = pdf_to_tiffs(_pdf(tmp_path / "x.pdf", [build]))
+    ok, msg, _ = pdf_to_tiffs(_pdf(tmp_path / READY, [build]))
     assert ok and "rendered 1" in msg
 
 
 def test_inverted_decode_array_is_extracted_as_displayed(tmp_path):
     """A /Decode [1 0] image displays inverted; the extracted TIFF must match
     the display, not the raw stream."""
-    pdf = _pdf(tmp_path / "x.pdf", [_scan_page(ocr=False)])
+    pdf = _pdf(tmp_path / READY, [_scan_page(ocr=False)])
     doc = fitz.open(str(pdf))
     xref = doc[0].get_images()[0][0]
     doc.xref_set_key(xref, "Decode", "[1 0]")
-    doc.save(str(tmp_path / "inv.pdf"))
+    doc.save(str(tmp_path / "Inv-0001p0001-VE-OP55.pdf"))
     doc.close()
-    ok, msg, (path,) = pdf_to_tiffs(tmp_path / "inv.pdf")
+    ok, msg, (path,) = pdf_to_tiffs(tmp_path / "Inv-0001p0001-VE-OP55.pdf")
     assert ok, msg
     im = _open(path)
     assert im.getpixel((5, 5)) > 192        # dark block displays white
@@ -185,7 +186,7 @@ def test_extraction_that_disagrees_with_the_render_falls_back(
     comparison can meet."""
     from cdash_digester import repair_media
     monkeypatch.setattr(repair_media, "_PDF_TIFF_MAX_EXTRACT_DIFF", -1.0)
-    ok, msg, (path,) = pdf_to_tiffs(_pdf(tmp_path / "x.pdf", [_scan_page()]))
+    ok, msg, (path,) = pdf_to_tiffs(_pdf(tmp_path / READY, [_scan_page()]))
     assert ok and "rendered 1" in msg
     assert _open(path).size == (2550, 3300)
 
@@ -193,7 +194,7 @@ def test_extraction_that_disagrees_with_the_render_falls_back(
 def test_neutral_render_is_stored_as_grayscale(tmp_path):
     def build(page):
         page.insert_text((72, 72), "black text only")
-    ok, _, (path,) = pdf_to_tiffs(_pdf(tmp_path / "x.pdf", [build]))
+    ok, _, (path,) = pdf_to_tiffs(_pdf(tmp_path / READY, [build]))
     assert _open(path).mode == "L"
 
 
@@ -206,20 +207,21 @@ def test_canonical_stem_keeps_the_document_and_numbers_the_pages(tmp_path):
                      "Main_St-0027p0003-VE-OP55.tif"]
 
 
-def test_canonical_stem_without_doc_type(tmp_path):
-    assert _pdf_tiff_names(tmp_path / "Main-0004p0001-OP55.pdf", 1) == [
-        "Main-0004p0001-OP55.tif"]
-
-
-@pytest.mark.parametrize("stem", ["pdf_mixup-39", "Main-3-OP55", "scan"])
-def test_other_stems_get_a_suffix_neither_parser_accepts(tmp_path, stem):
-    from cdash_digester.naming import parse_capture_name, parse_media_name
-    names = _pdf_tiff_names(tmp_path / f"{stem}.pdf", 2)
-    assert names == [f"{stem}-pg0001.tif", f"{stem}-pg0002.tif"]
-    for n in names:
-        s = n[:-4]
-        assert parse_media_name(s) is None
-        assert parse_capture_name(s) is None
+@pytest.mark.parametrize("stem", [
+    "images_in_pdf-VE-OP43287",     # the real case: tokens but no doc index
+    "Main-0004p0001-OP55",          # indexed, but no doc type
+    "Main-0004p0001-VE",            # indexed, but no place
+    "Main-3-OP55",                  # capture name
+    "scan",
+])
+def test_pdf_whose_name_is_not_ready_is_refused_untouched(tmp_path, stem):
+    pdf = _pdf(tmp_path / f"{stem}.pdf", [_text_page, _text_page])
+    before = _snapshot(tmp_path)
+    ok, msg, paths = pdf_to_tiffs(pdf)
+    assert not ok and "not ready" in msg and paths == []
+    assert _snapshot(tmp_path) == before
+    with pytest.raises(ValueError):
+        _pdf_tiff_names(pdf, 2)
 
 
 # --------------------------------------------------------- commit / refuse
@@ -267,7 +269,7 @@ def test_long_names_convert_when_only_the_final_paths_fit(tmp_path):
 
 
 def test_every_output_passes_screening(tmp_path):
-    pdf = _pdf(tmp_path / "x.pdf", [_text_page, _scan_page(),
+    pdf = _pdf(tmp_path / READY, [_text_page, _scan_page(),
                                     _scan_page(mode="RGB")])
     ok, _, paths = pdf_to_tiffs(pdf)
     assert ok
@@ -291,7 +293,7 @@ def test_existing_target_refuses_and_leaves_folder_untouched(tmp_path):
 
 
 def test_unreadable_pdf_refuses_and_leaves_folder_untouched(tmp_path):
-    bad = tmp_path / "bad.pdf"
+    bad = tmp_path / READY
     bad.write_bytes(b"not a pdf at all")
     before = _snapshot(tmp_path)
     ok, msg, _ = pdf_to_tiffs(bad)
@@ -352,4 +354,17 @@ def test_convertible_ids_are_only_pdfs(make_batch):
     rows = d.db.get_media_for_folder(101)
     pdf_id = next(r.media_id for r in rows if r.filename.endswith(".pdf"))
     assert d.pdf_convertible_media_ids([r.media_id for r in rows]) == [pdf_id]
+    d.close()
+
+
+def test_pdf_with_a_not_ready_name_is_not_convertible(make_batch):
+    d, _ = _open_batch(make_batch, lambda f: _pdf(
+        f / "images_in_pdf-VE-OP55.pdf", [_text_page, _text_page]))
+    (row,) = d.db.get_media_for_folder(101)
+    assert not row.name_ready
+    assert d.pdf_convertible_media_ids([row.media_id]) == []
+    d.convert_pdfs_to_tiffs([row.media_id])        # refused, not converted
+    (after,) = d.db.get_media_for_folder(101)
+    assert after.filename == row.filename
+    assert (d.batch_path / after.filepath).exists()
     d.close()
