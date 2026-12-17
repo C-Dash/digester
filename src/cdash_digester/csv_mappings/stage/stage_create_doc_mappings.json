@@ -72,10 +72,7 @@
         "o:id": 2
     },
     "o:is_public": 1,
-    "o:site": [
-        "2",
-        "3"
-    ],
+    "o:site": [],
     "multivalue_separator": "|",
     "global_language": "",
     "action": "create",
