@@ -312,3 +312,77 @@ def test_folder_pane_select_folder_by_key(qtbot):
     assert pane.current_row().item_set_id == 101
     pane.select_folder(folder_key(bad))
     assert pane.current_row().os_folder_name == "Nonsense"
+
+
+# ------------------------------------------------------------ Remote Repo
+
+def _isolated_settings(monkeypatch, tmp_path):
+    """Point gui.settings at a throwaway INI file, never the user's registry."""
+    from PySide6.QtCore import QSettings
+    from cdash_digester.gui import settings
+    ini = str(tmp_path / "settings.ini")
+    monkeypatch.setattr(settings, "_settings",
+                        lambda: QSettings(ini, QSettings.IniFormat))
+    return settings
+
+
+def test_settings_round_trip_api_base(monkeypatch, tmp_path):
+    settings = _isolated_settings(monkeypatch, tmp_path)
+    assert settings.get_api_base() is None
+    settings.set_api_base("https://stage.example/api")
+    assert settings.get_api_base() == "https://stage.example/api"
+
+
+def test_remote_repo_dialog_prefills_and_normalizes(qtbot):
+    from cdash_digester.gui.dialogs import RemoteRepoDialog
+    dlg = RemoteRepoDialog(lambda url: (True, "ok"), "https://stage.example/")
+    qtbot.addWidget(dlg)
+    assert dlg.api_base == "https://stage.example/api"
+
+
+def test_remote_repo_dialog_defaults_to_production(qtbot):
+    from cdash_digester.constants import DEFAULT_API_BASE
+    from cdash_digester.gui.dialogs import RemoteRepoDialog
+    dlg = RemoteRepoDialog(lambda url: (True, "ok"), None)
+    qtbot.addWidget(dlg)
+    assert dlg.api_base == DEFAULT_API_BASE
+
+
+def test_remote_repo_dialog_accepts_after_a_passing_probe(qtbot):
+    from PySide6.QtWidgets import QDialog
+    from cdash_digester.gui.dialogs import RemoteRepoDialog
+    probed = []
+    dlg = RemoteRepoDialog(lambda url: (probed.append(url) or (True, "ok")),
+                           "https://stage.example")
+    qtbot.addWidget(dlg)
+    dlg._on_accept()
+    assert probed == ["https://stage.example/api"]
+    assert dlg.result() == QDialog.Accepted
+
+
+def test_remote_repo_dialog_failed_probe_needs_confirmation(qtbot, monkeypatch):
+    from PySide6.QtWidgets import QDialog, QMessageBox
+    from cdash_digester.gui.dialogs import RemoteRepoDialog
+    dlg = RemoteRepoDialog(lambda url: (False, "Mapping 1.x"), None)
+    qtbot.addWidget(dlg)
+    monkeypatch.setattr(QMessageBox, "question",
+                        staticmethod(lambda *a, **k: QMessageBox.No))
+    dlg._on_accept()
+    assert dlg.result() != QDialog.Accepted
+    monkeypatch.setattr(QMessageBox, "question",
+                        staticmethod(lambda *a, **k: QMessageBox.Yes))
+    dlg._on_accept()
+    assert dlg.result() == QDialog.Accepted
+
+
+def test_main_window_has_remote_repo_in_digester_menu(qtbot, monkeypatch,
+                                                       tmp_path):
+    _isolated_settings(monkeypatch, tmp_path)
+    from cdash_digester.gui.main_window import MainWindow
+    win = MainWindow()
+    qtbot.addWidget(win)
+    from PySide6.QtWidgets import QMenu
+    menu = next(m for m in win.findChildren(QMenu) if m.title() == "Digester")
+    texts = [a.text() for a in menu.actions()]
+    assert texts[0] == "Remote Repo…"
+    assert "not set" in win._act_remote.toolTip()

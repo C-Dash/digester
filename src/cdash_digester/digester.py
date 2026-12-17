@@ -38,7 +38,7 @@ from typing import Callable, List, Optional, Tuple
 from .cdash_objects import BatchDB
 from .naming import parse_batch_name
 from .session import Session
-from .validator import CDASHValidator
+from .validator import CDASHValidator, probe as probe_api
 from .services import (
     ScanService, ValidationService, ScreeningService,
     AssignmentService, RepairService, RejectService, RotateService,
@@ -50,8 +50,10 @@ class Digester:
     """Session facade: owns batch state and delegates to the service layer."""
 
     def __init__(self, batch_path: Path,
-                 log: Callable[[str, str], None] = None):
-        self._session = Session(batch_path, log, validator=CDASHValidator())
+                 log: Callable[[str, str], None] = None,
+                 api_base: Optional[str] = None):
+        self._session = Session(batch_path, log,
+                                validator=CDASHValidator(api_base=api_base))
 
         # Services share the Session, not this facade, and receive their
         # sibling services explicitly — so each one's dependencies are
@@ -99,6 +101,30 @@ class Digester:
     def _validator(self, value):
         self._session.validator = value
 
+    # ------------------------------------------------------------ remote API
+
+    @property
+    def api_base(self) -> Optional[str]:
+        """The Omeka S API root the validator queries."""
+        return getattr(self._validator, "api_base", None)
+
+    @staticmethod
+    def probe_remote(url: str) -> Tuple[bool, str]:
+        """Check url is an Omeka S API and report its Mapping module version.
+
+        Needs no open batch — the Remote Repo dialog calls it before one exists.
+        """
+        return probe_api(url)
+
+    def set_api_base(self, url: str):
+        """Point the open session's validator at another Omeka S server.
+
+        Cached folder/place rows are keyed only by Omeka ID, so rows cached
+        from the previous server stay in use until purge_caches() is called.
+        """
+        self._validator.api_base = url
+        self.log(f"Omeka API: {self.api_base}", "info")
+
     # ------------------------------------------------------------------ paths
 
     @property
@@ -125,6 +151,8 @@ class Digester:
         Does NOT scan media — that is a separate step (scan_batch).
         Logs errors and returns without setting self.db if the folder is invalid.
         """
+        if self.api_base:
+            self.log(f"Omeka API: {self.api_base}", "info")
         parsed = parse_batch_name(self.batch_path.name)
         if not parsed:
             self.log(

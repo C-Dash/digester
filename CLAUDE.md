@@ -662,3 +662,63 @@ already carries a codec stays an exclusive `Reject` — only an uncompressed one
 gets the `Check MBs` second chance. `format` also gained the compression name.
 The rule, the case table and the two consequences are documented under "TIFF
 compression is optional" in Repair Issue Codes above.
+
+# Mapping 2.7 coordinates & Remote Repo (branch `mapping-2.7`, December 2026)
+
+The Omeka **Mapping** module moved from 1.6 to 2.7, and the item JSON changed
+shape:
+
+| Mapping | Key | Shape |
+|---|---|---|
+| 1.x (old prod) | `o-module-mapping:marker` | `{"o-module-mapping:lat": …, "o-module-mapping:lng": …}` |
+| 2.x (stage) | `o-module-mapping:feature` | `{"o-module-mapping:geography-type": "Point", "o-module-mapping:geography-coordinates": [lng, lat]}` |
+
+The coordinates are **GeoJSON, so `[lng, lat]`**: the opposite of how they
+are usually said aloud.
+
+`validator.feature_latlon` reads **2.x only**:
+
+- The first `Point` feature wins.
+- With no Point, it takes the **centroid of the first feature**, computed by
+  pure-Python `_centroid` in planar lng/lat, which is fine at city scale:
+  - Polygon: area-weighted (shoelace) centroid of the outer ring
+  - LineString: length-weighted centroid
+  - Multi*: vertex mean
+  - zero-area or zero-length shapes: vertex mean
+- No features, or malformed geometry, give `None`/`None`, and the place still
+  validates.
+
+An item with a `marker` and no `feature` raises `MappingVersionError`.
+`validate_place` turns it into an `ERROR: … uses Omeka Mapping module 1.x …`
+status. The old code silently exported blank coordinates against a 2.x server,
+and this branch refuses to do the mirror-image thing against a 1.x one.
+
+The CSV import side is unchanged. The 2.7 bulk-import mapping JSONs still use
+`column-map-lat`/`column-map-lng`.
+
+### Remote Repo (Omeka API root)
+
+The API root is no longer hard-coded.
+
+- **Digester > Remote Repo…** (`gui/dialogs.RemoteRepoDialog`) picks it, with
+  Production/Stage presets (`constants.DEFAULT_API_BASE` /
+  `STAGE_API_BASE`).
+- **Test** runs `Digester.probe_remote` → `validator.probe`, which reports
+  "Mapping 2.x" or warns on 1.x.
+- `constants.normalize_api_base` accepts the site root or `/api`, with or
+  without a trailing slash.
+- The choice is persisted with `QSettings` (`gui/settings.py`, key
+  `remote/api_base`) and is the default for every later batch until it is
+  changed.
+- On first use (nothing saved yet), Choose Batch Folder opens the dialog
+  first. Cancelling it cancels the open.
+- Core code stays Qt-free: `Digester(…, api_base=…)` and
+  `Digester.set_api_base()` take a plain string.
+- The console logs `Omeka API: <url>` when a batch opens and when the server
+  changes.
+- CLI: `python -m cdash_digester.validator --api <url> place <id>`.
+
+**Changing servers with a batch open offers to purge the validation caches.**
+`cdash_place_cache`/`cdash_folder_cache` are keyed only by Omeka ID, so rows
+cached from the previous server would otherwise be reused with no network
+call. This includes places cached with blank coordinates before this change.

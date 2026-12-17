@@ -19,7 +19,8 @@ from PySide6.QtWidgets import (
 
 from ..digester import Digester
 from .console_window import ConsoleWindow
-from .dialogs import AboutDialog, AssignDialog
+from . import settings
+from .dialogs import AboutDialog, AssignDialog, RemoteRepoDialog
 from .folder_info_pane import FolderInfoPane
 from .folder_pane import FolderPane, folder_key
 from .media_table import MediaTablePane
@@ -139,7 +140,7 @@ class MainWindow(QMainWindow):
         batch.addAction(self._act_status)
 
         self._act_purge_cache = QAction("Purge Validation Caches", self)
-        self._act_purge_cache.triggered.connect(self._purge_caches)
+        self._act_purge_cache.triggered.connect(lambda: self._purge_caches())
         self._act_purge_cache.setEnabled(False)
         batch.addAction(self._act_purge_cache)
 
@@ -182,6 +183,12 @@ class MainWindow(QMainWindow):
         # --- Digester ---
         digester_menu = mb.addMenu("Digester")
 
+        self._act_remote = QAction("Remote Repo…", self)
+        self._act_remote.triggered.connect(self._choose_remote_repo)
+        digester_menu.addAction(self._act_remote)
+        self._update_remote_tip()
+        digester_menu.addSeparator()
+
         act_help = QAction("Help", self)
         act_help.triggered.connect(
             lambda: QDesktopServices.openUrl(
@@ -208,8 +215,43 @@ class MainWindow(QMainWindow):
     def _show_about(self):
         AboutDialog(self).exec()
 
+    def _update_remote_tip(self):
+        current = settings.get_api_base() or "not set"
+        self._act_remote.setToolTip(f"Omeka S API: {current}")
+        self._act_remote.setStatusTip(f"Omeka S API: {current}")
+
+    def _ask_remote_repo(self) -> Optional[str]:
+        """Show the Remote Repo dialog; save and return the URL, or None."""
+        dlg = RemoteRepoDialog(Digester.probe_remote,
+                               settings.get_api_base(), self)
+        if dlg.exec() != QDialog.Accepted:
+            return None
+        settings.set_api_base(dlg.api_base)
+        self._update_remote_tip()
+        return dlg.api_base
+
+    @Slot()
+    def _choose_remote_repo(self):
+        new = self._ask_remote_repo()
+        if new is None:
+            return
+        self.console.append_message(f"Remote Repo set to {new}", "info")
+        if self._batch_is_open() and new != self.digester.api_base:
+            old = self.digester.api_base
+            self.digester.set_api_base(new)
+            # Folder/place caches are keyed only by Omeka ID: rows cached from
+            # the previous server would otherwise be reused silently.
+            self._purge_caches(
+                reason=f"The Omeka server changed from {old} "
+                       f"to {new}.\n\nCached folder and place data came from "
+                       f"the previous server.\n\n")
+
     @Slot()
     def _choose_batch_folder(self):
+        # First use: the server must be chosen before any batch is validated.
+        api_base = settings.get_api_base() or self._ask_remote_repo()
+        if not api_base:
+            return
         folder = QFileDialog.getExistingDirectory(self, "Choose Batch Folder")
         if not folder:
             return
@@ -217,7 +259,8 @@ class MainWindow(QMainWindow):
         self.console.clear()
         self.folder_info.clear()
         self.console.append_message(f"Selected: {folder}", "info")
-        self.digester = Digester(self.batch_root, self.console.append_message)
+        self.digester = Digester(self.batch_root, self.console.append_message,
+                                 api_base=api_base)
         self._run(self._open_and_scan, on_finish=self._after_batch_opened)
 
     def _open_and_scan(self):
@@ -287,11 +330,12 @@ class MainWindow(QMainWindow):
         self.digester.log(self.digester.get_status_summary(), "info")
 
     @Slot()
-    def _purge_caches(self):
+    def _purge_caches(self, reason: str = ""):
         if not self._batch_is_open():
             return
         resp = QMessageBox.question(
             self, "Purge Validation Caches",
+            f"{reason}"
             "Clear the folder, place, and file validation caches?\n\n"
             "The next scan will be slower — it re-fetches Omeka folder/place "
             "data and re-screens all files.\n\n",
@@ -520,6 +564,8 @@ class MainWindow(QMainWindow):
         # a failed open through a worker, so lifting the busy gate must not
         # blanket-enable actions that would then run against no batch.
         self._act_choose.setEnabled(not busy)
+        # Switching servers mid-operation would race the worker's validator.
+        self._act_remote.setEnabled(not busy)
         batch_open = self._batch_is_open()
         for act in self._batch_actions():
             act.setEnabled(not busy and batch_open)

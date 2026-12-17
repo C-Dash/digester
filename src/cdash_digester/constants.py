@@ -136,3 +136,23 @@ PLACE_PROP_KEYS = (
     "place_type", "house_num", "street_name", "street_sort",
     "neighborhood", "chc_dist", "item_set_ids", "lat", "lon",
 )
+
+
+# Omeka S API roots. The user's choice is persisted by the GUI (Digester >
+# Remote Repo…); these are the presets and the fallback.
+DEFAULT_API_BASE = "https://cdash.cambridgema.gov/api"
+STAGE_API_BASE = "https://chcomekastage.azurewebsites.net/api"
+
+
+def normalize_api_base(url) -> str:
+    """Canonical API root: no trailing slash, always ending in ``/api``.
+
+    Accepts the site root (``https://host``) or the API root, with or without
+    a trailing slash. Empty/None gives DEFAULT_API_BASE.
+    """
+    url = (url or "").strip().rstrip("/")
+    if not url:
+        return DEFAULT_API_BASE
+    if not url.endswith("/api"):
+        url += "/api"
+    return url

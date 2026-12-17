@@ -7,13 +7,17 @@ input (or show information) and expose the result as properties.
 
 from typing import Optional
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel, QLineEdit,
-    QRadioButton, QVBoxLayout,
+    QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
+    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton,
+    QVBoxLayout,
 )
 
 from .. import __build_date__, __version__
-from ..constants import DOC_TYPES
+from ..constants import (
+    DEFAULT_API_BASE, DOC_TYPES, STAGE_API_BASE, normalize_api_base,
+)
 
 
 class AssignDialog(QDialog):
@@ -98,3 +102,85 @@ class AboutDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+
+class RemoteRepoDialog(QDialog):
+    """Choose the Omeka S API root the validator queries.
+
+    The URL is editable; Production and Stage are offered as presets. Test
+    probes the server and reports its Mapping module version. Accepting with a
+    failed (or Mapping 1.x) probe asks for confirmation but is allowed, since
+    a server may be only temporarily unreachable. ``probe_fn(url) -> (ok,
+    message)`` is supplied by the caller (Digester.probe_remote), and the
+    caller persists ``api_base`` — this dialog touches neither network nor
+    settings itself.
+    """
+
+    PRESETS = (DEFAULT_API_BASE, STAGE_API_BASE)
+
+    def __init__(self, probe_fn, current: Optional[str] = None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Remote Repo")
+        self.setMinimumWidth(520)
+        self._probe = probe_fn
+        self._probe_ok: Optional[bool] = None   # None = not tested yet
+        self._probe_msg = ""
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(
+            "Omeka S API root used to validate folders and places.\n"
+            "Saved as the default for future batches."))
+
+        self._url = QComboBox()
+        self._url.setEditable(True)
+        self._url.addItems(self.PRESETS)    # Production, Stage
+        self._url.setEditText(normalize_api_base(current))
+        self._url.editTextChanged.connect(self._on_edited)
+
+        row = QHBoxLayout()
+        row.addWidget(self._url, 1)
+        test = QPushButton("Test")
+        test.clicked.connect(self._run_probe)
+        row.addWidget(test)
+        layout.addLayout(row)
+
+        self._result = QLabel("")
+        self._result.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(self._result)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self._on_accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    @property
+    def api_base(self) -> str:
+        return normalize_api_base(self._url.currentText())
+
+    def _on_edited(self, _text):
+        self._probe_ok = None
+        self._result.setText("")
+
+    def _run_probe(self) -> bool:
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            ok, msg = self._probe(self.api_base)
+        finally:
+            QApplication.restoreOverrideCursor()
+        self._probe_ok, self._probe_msg = ok, msg
+        colour = "#1a7f37" if ok else "#b42318"
+        self._result.setText(f'<span style="color:{colour}">{msg}</span>')
+        return ok
+
+    def _on_accept(self):
+        ok = self._probe_ok if self._probe_ok is not None else self._run_probe()
+        if not ok:
+            resp = QMessageBox.question(
+                self, "Remote Repo",
+                f"{self.api_base} did not pass the check:\n\n"
+                f"{self._probe_msg}\n\n"
+                "Use it anyway?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if resp != QMessageBox.Yes:
+                return
+        self.accept()
