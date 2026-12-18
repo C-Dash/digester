@@ -7,7 +7,7 @@ _current_doc_type, _current_place_info). Logic preserved verbatim.
 from typing import List, Optional, Tuple
 
 from ..constants import PDF_SOLE_MEDIA_NOTE, format_doc_title, is_pdf_filename
-from ..naming import DOC_INDEX_DELIM, slugify
+from ..naming import DOC_INDEX_DELIM, short_slug
 from .validation import PLACE_FOLDER_MISMATCH_NOTE
 
 
@@ -89,7 +89,7 @@ class AssignmentService:
             if "Valid" not in p_status:
                 session.log(f"Place validation failed: {p_status}", "error")
                 return False
-            place_slug = slugify(place_item)
+            place_slug = short_slug(place_item)
         else:
             place_item = None   # resolved per-file (or from first file for multi-page)
             place_slug = None
@@ -136,7 +136,7 @@ class AssignmentService:
             if is_multi_page:
                 place_id   = first_place_id
                 place_item = first_place_item
-                place_slug = slugify(first_place_item)
+                place_slug = short_slug(first_place_item)
 
         doc_title = format_doc_title(place_item, doc_type_code)
 
@@ -178,7 +178,7 @@ class AssignmentService:
                             )
                             next_seq += 1
                             continue
-                        eff_slug = slugify(eff_place_item)
+                        eff_slug = short_slug(eff_place_item)
                     else:
                         eff_place_id, eff_place_item, eff_slug = place_id, place_item, place_slug
 

@@ -17,7 +17,7 @@ from ..constants import (
 from ..naming import (
     DOC_INDEX_DELIM, natural_key,
     parse_batch_name, parse_capture_name, parse_folder_name, parse_media_name,
-    slugify,
+    short_slug,
 )
 from ..models import join_format_issues, join_repair_issues
 from .validation import PLACE_FOLDER_MISMATCH_NOTE, place_failure_note
@@ -193,7 +193,7 @@ class ScanService:
         cdash_folder_name = name if name is not None else parsed["slug"]
 
         # Rename folder to validated, identified form if necessary
-        canonical = f"F{folder_index}-{slugify(cdash_folder_name)}-OF{item_set_id}"
+        canonical = f"F{folder_index}-{short_slug(cdash_folder_name)}-OF{item_set_id}"
         if folder_dir.name != canonical:
             new_path = folder_dir.parent / canonical
             try:
@@ -422,7 +422,11 @@ class FolderScanner:
         # pre-rename name until the next scan corrected it.
         # When the place is missing or unresolved the rename is skipped, so the
         # parsed slug is the right fallback: it still matches the filename.
-        id_slug = slugify(place_item) if place_ok else place_slug
+        # short_slug caps it at naming.SLUG_MAX_LEN for path length. Two places
+        # may shorten to the same slug; names stay unique (doc_index is
+        # per-folder, -OP<id> differs), and the slug-keyed inheritance above
+        # only applies to names without -OP, which canonical names never are.
+        id_slug = short_slug(place_item) if place_ok else place_slug
 
         # A document with no type yet is registered and named, but is never
         # name-ready: the canonical stem is still missing its -<DT> segment.

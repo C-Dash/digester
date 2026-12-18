@@ -66,6 +66,17 @@ touches the DB or a service directly — every call goes through `Digester`.
     for a file that already has one. `-OP<id>` cannot be mis-parsed as a doc
     type: `[A-Z]{2}` can take the `OP`, but the trailing digits then anchor
     nothing and the match backtracks.
+- **Slug length cap**: the folder slug and the place slug the digester writes
+  are both capped at `naming.SLUG_MAX_LEN` (40) by `naming.short_slug`, which
+  cuts at the last `_`/`-` within the limit (hard-cutting a single over-long
+  word) and strips trailing delimiters. The reason is path length: Windows
+  without long-path support refuses paths over 260 characters, and these two
+  slugs come from free Omeka text. Relative paths don't avoid the limit;
+  Windows resolves them to full paths first. `short_slug` is idempotent, so a
+  rescan reproduces the same names. `batch_doc_id`/`batch_media_id` use the
+  short form, since they're built from the same `id_slug`; `doc_title` keeps
+  the full `place_item`. Backups in `repaired/` keep the name they had when
+  backed up.
 - **Capture stem** (pre-canonical, as batches arrive from the field):
   `<place_slug>-<capture_seq>[-<doc_type>][-OP<place_id>]`, parsed by
   `naming.parse_capture_name`. See "Doc Index and Name Evolution" below.

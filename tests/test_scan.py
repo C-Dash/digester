@@ -326,3 +326,66 @@ def test_naming_ignores_place_name(make_batch):
     assert without == with_name
     assert without[0] == "Main_Place-0001p0001-VE-OP55.tif"
     assert without[3] == "Main Place - Exterior View"
+
+
+_LONG_PLACE = "Massachusetts Ave - Quincy Square to Central Square"
+_SHORT = "Massachusetts_Ave-Quincy_Square_to"        # short_slug(_LONG_PLACE)
+_LONG_FOLDER = "Mass Ave Quincy and Central Squares Views from Both Sides"
+_SHORT_FOLDER = "Mass_Ave_Quincy_and_Central_Squares"
+
+
+def _long_batch(make_batch, name="CDB260430-Test_batch"):
+    """Two pages of one document, already named with the full-length slug."""
+    root = make_batch(name)
+    folder = root / "media" / "F4-Long-OF101"
+    folder.mkdir(parents=True)
+    full = "Massachusetts_Ave-Quincy_Square_to_Central_Square"
+    for page in (1, 2):
+        make_tiff(folder / f"{full}-0007p{page:04d}-VE-OP55.tif", "RGB")
+    d = Digester(root, log=lambda *a, **k: None)
+    d.load_or_initialize()
+    d._validator = FakeValidator(folders={101: _LONG_FOLDER},
+                                 places={55: place_props(_LONG_PLACE)})
+    return d, root
+
+
+def test_long_slugs_are_capped(make_batch):
+    d, root = _long_batch(make_batch)
+    d.scan_batch()
+
+    folder = d.db.get_folders()[0]
+    assert folder.os_folder_name == f"F4-{_SHORT_FOLDER}-OF101"
+    assert (root / "media" / folder.os_folder_name).is_dir()
+
+    media = sorted(d.db.get_media_for_folder(101), key=lambda m: m.filename)
+    assert [m.filename for m in media] == [
+        f"{_SHORT}-0007p0001-VE-OP55.tif", f"{_SHORT}-0007p0002-VE-OP55.tif"]
+    # Still one document, and identifiers built from the same short slug.
+    assert len({m.doc_item_id for m in media}) == 1
+    assert all(f"-{_SHORT}-0007p" in m.batch_media_id for m in media)
+    doc = d.db.get_doc(media[0].doc_item_id)
+    assert doc.batch_doc_id.endswith(f"-{_SHORT}-0007-VE")
+    # The title keeps the full place text.
+    assert doc.doc_title.startswith(_LONG_PLACE)
+    d.close()
+
+
+def test_capped_names_are_stable_on_rescan(make_batch):
+    d, root = _long_batch(make_batch)
+    d.scan_batch()
+    before = sorted(p.name for p in (root / "media").rglob("*.tif"))
+    ids = sorted(m.batch_media_id for m in d.db.get_media_for_folder(101))
+    d.scan_batch()
+    assert sorted(p.name for p in (root / "media").rglob("*.tif")) == before
+    assert sorted(m.batch_media_id
+                  for m in d.db.get_media_for_folder(101)) == ids
+    d.close()
+
+
+def test_assign_caps_place_slug(scanned):
+    d, _ = scanned
+    mid = d.db.get_media_for_folder(101)[0].media_id
+    d._validator.places[62] = place_props(_LONG_PLACE, item_set_ids="101")
+    assert d.assign_media_to_doc([mid], 62, "VE", True) is True
+    name = d.db.get_media(mid).filename
+    assert name.startswith(f"{_SHORT}-") and name.endswith("-VE-OP62.tif")

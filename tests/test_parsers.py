@@ -4,7 +4,7 @@ import pytest
 
 from cdash_digester.naming import (
     natural_key, parse_batch_name, parse_capture_name, parse_folder_name,
-    parse_media_name, slugify,
+    parse_media_name, short_slug, slugify, SLUG_MAX_LEN,
 )
 
 
@@ -190,3 +190,41 @@ def test_natural_key_agrees_with_plain_sort_on_padded_names():
 ])
 def test_slugify(raw, expected):
     assert slugify(raw) == expected
+
+
+# ------------------------------------------------------------------ short_slug
+
+_W40 = "A" * 40
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("Main Place", "Main_Place"),                                # short: as is
+    ("x" * 40, "x" * 40),                                        # exactly 40
+    # cut at the last delimiter inside the window
+    ("Massachusetts Ave - Quincy Square to Central Square",
+     "Massachusetts_Ave-Quincy_Square_to"),
+    # delimiter at position 41 keeps a word ending exactly at 40
+    (_W40[:35] + "_BCDE_Tail", _W40[:35] + "_BCDE"),
+    # trailing delimiters stripped
+    ("A" * 30 + "__-_" + "B" * 20, "A" * 30),
+    # one word longer than the cap: hard cut
+    ("Z" * 55, "Z" * 40),
+    # only delimiter at the very start: hard cut, never empty
+    ("_" + "Q" * 50, "_" + "Q" * 39),
+])
+def test_short_slug(raw, expected):
+    assert short_slug(raw) == expected
+    assert len(short_slug(raw)) <= SLUG_MAX_LEN
+
+
+@pytest.mark.parametrize("raw", [
+    "Massachusetts Ave - Quincy Square to Central Square",
+    "105 Spring St - East End Union Hall and Annex Building",
+    "Z" * 80, "a_b-" * 30, "Short",
+])
+def test_short_slug_is_idempotent(raw):
+    once = short_slug(raw)
+    assert short_slug(once) == once
+    # A shortened slug must still parse back out of a canonical stem.
+    parsed = parse_media_name(f"{once}-0001p0001-VE-OP55")
+    assert parsed["place_slug"] == once

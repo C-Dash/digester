@@ -85,6 +85,35 @@ def slugify(text: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_\-]", "", text.replace(" - ", "-").replace(" ", "_"))
 
 
+# Longest slug the digester writes into a folder or file name. Both slugs come
+# from free Omeka text (cdash_folder_name, place_item) and would otherwise be
+# uncapped; Windows without long-path support refuses paths over 260 chars.
+SLUG_MAX_LEN = 40
+
+_SLUG_DELIMS = "_-"
+
+
+def short_slug(text: str, max_len: int = SLUG_MAX_LEN) -> str:
+    """slugify(text), cut to at most max_len characters at a word boundary.
+
+    The cut falls on the last `_`/`-` (the only non-alphanumerics slugify
+    leaves) within max_len + 1 characters — so a word ending exactly at max_len
+    is kept — and trailing delimiters are stripped. A single word longer than
+    max_len is hard-cut.
+
+    Idempotent: a slug already within max_len comes back unchanged. A rescan
+    re-derives every name, so a shortened name must reproduce itself or files
+    would be renamed on every scan.
+    """
+    s = slugify(text)
+    if len(s) <= max_len:
+        return s
+    window = s[:max_len + 1]
+    cut = max(window.rfind(c) for c in _SLUG_DELIMS)
+    result = window[:cut].rstrip(_SLUG_DELIMS) if cut > 0 else ""
+    return result or s[:max_len].rstrip(_SLUG_DELIMS) or s[:max_len]
+
+
 def parse_batch_name(folder_name: str) -> Optional[dict]:
     """Parse a batch folder name.  Returns a dict or None on mismatch."""
     m = _BATCH_RE.match(folder_name)
