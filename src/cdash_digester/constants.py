@@ -31,6 +31,28 @@ def is_pdf_filename(name: str) -> bool:
     """
     return Path(name).suffix.lower() == PDF_SUFFIX
 
+# ----------------------------------------------------------- path length
+# A media file whose full path is too long for Windows is flagged not ready
+# with this filename issue. The cause is where the batch sits on disk, not the
+# file, so the scanner also tells the user to move the batch.
+PATH_LENGTH_NOTE = "Path Length"
+WINDOWS_MAX_PATH = 259          # MAX_PATH (260) less the terminating NUL
+# Repair backs a file up into repaired/ beside it, so a file must leave room
+# for that extra folder or its first repair fails.
+PATH_HEADROOM = len("repaired") + 1
+PATH_LEN_LIMIT = WINDOWS_MAX_PATH - PATH_HEADROOM      # 250
+
+
+def path_too_long(path) -> int:
+    """Characters by which path's absolute form exceeds PATH_LEN_LIMIT.
+
+    0 if it fits. Enforced whether or not Windows long-path support is on:
+    a batch moves between machines, and other tools (Explorer, zip, the
+    Omeka upload) keep the limit.
+    """
+    return max(0, len(str(Path(path).absolute())) - PATH_LEN_LIMIT)
+
+
 # The name-side note for a document that is indexed and placed but not yet
 # typed. Lives here rather than in services/scanning.py, which raises it,
 # because db/repositories.py has to recognise and retract it when Assign

@@ -77,6 +77,19 @@ touches the DB or a service directly — every call goes through `Digester`.
   short form, since they're built from the same `id_slug`; `doc_title` keeps
   the full `place_item`. Backups in `repaired/` keep the name they had when
   backed up.
+- **Path length check**: the cap can't help a batch that is stored deep on
+  disk, so the scanner checks every media file's absolute path against
+  `constants.PATH_LEN_LIMIT` (250 = Windows' 259 usable characters less room
+  for a `repaired\` backup). It checks both the current path and the rename
+  target. An over-long file is registered not ready with the filename issue
+  `Path Length` (`constants.PATH_LENGTH_NOTE`) and is not renamed. If the
+  current path is the long one, the file is also not screened, since opening
+  it would fail and record a misleading "Unreadable"/Reject. It still goes
+  through doc tracking, so its `doc_index` stays claimed. Each hit logs an
+  error, and `scan_batch`/`rescan_folder` end with one console error that
+  says how many characters shorter the batch's location needs to be and
+  suggests moving it somewhere shallower. The check runs whether or not
+  Windows long-path support is on, because batches move between machines.
 - **Capture stem** (pre-canonical, as batches arrive from the field):
   `<place_slug>-<capture_seq>[-<doc_type>][-OP<place_id>]`, parsed by
   `naming.parse_capture_name`. See "Doc Index and Name Evolution" below.

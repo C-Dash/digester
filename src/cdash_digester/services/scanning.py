@@ -11,9 +11,10 @@ from datetime import datetime
 from pathlib import Path
 
 from ..constants import (
-    FILENAME_ISSUE_SEP, NEEDS_DOC_TYPE_NOTE, PDF_SOLE_MEDIA_NOTE,
-    format_doc_title, is_pdf_filename,
+    FILENAME_ISSUE_SEP, NEEDS_DOC_TYPE_NOTE, PATH_LENGTH_NOTE,
+    PDF_SOLE_MEDIA_NOTE, format_doc_title, is_pdf_filename, path_too_long,
 )
+from .. import constants
 from ..naming import (
     DOC_INDEX_DELIM, natural_key,
     parse_batch_name, parse_capture_name, parse_folder_name, parse_media_name,
@@ -28,6 +29,22 @@ class ScanService:
         self._session = session
         self._validation = validation
         self._screening = screening
+        # Excess characters of every file found with a path too long, collected
+        # across the folders of one scan for the batch-level message.
+        self._path_hits: list[int] = []
+
+    def _report_path_hits(self):
+        """One console error per scan when any path was too long."""
+        hits = self._path_hits
+        if not hits:
+            return
+        self._session.log(
+            f"{len(hits)} file(s) have paths too long for Windows. Move the "
+            f"batch to a shallower folder on the disk (it needs to be at "
+            f"least {max(hits)} characters shorter, e.g. F:\\batches\\) "
+            f"and rescan.",
+            "error",
+        )
 
     # ------------------------------------------------------------ full scan
 
@@ -53,6 +70,7 @@ class ScanService:
             initialized_date=datetime.now().date().isoformat(),
         )
         session.log(f"Scanning batch {parsed['batch_id']} …", "info")
+        self._path_hits = []
 
         folder_dirs = sorted(
             p for p in session.media_path.iterdir() if p.is_dir()
@@ -69,6 +87,7 @@ class ScanService:
             + session.counts_summary(counts),
             "info",
         )
+        self._report_path_hits()
 
     def _assign_folder_indices(self, folder_dirs):
         """Resolve each folder's F<index>, yielding (folder_dir, folder_index).
@@ -148,12 +167,14 @@ class ScanService:
             return
 
         self._delete_folder_records(item_set_id)
+        self._path_hits = []
         self._scan_media_in_folder(
             folder_dir, item_set_id,
             batch_folder_id=folder_row.batch_folder_id or "",
         )
         session.db.recalculate_batch_ready()
         session.log(f"Re-scanned: {folder_row.os_folder_name}", "info")
+        self._report_path_hits()
 
     def _delete_folder_records(self, item_set_id: int):
         """Remove media and doc records for one folder before re-scanning."""
@@ -226,7 +247,8 @@ class ScanService:
     def _scan_media_in_folder(self, folder_dir: Path,
                               item_set_id: int, batch_folder_id: str):
         FolderScanner(self._session, self._validation, self._screening,
-                      folder_dir, item_set_id, batch_folder_id).run()
+                      folder_dir, item_set_id, batch_folder_id,
+                      path_hits=self._path_hits).run()
 
 
 class FolderScanner:
@@ -245,8 +267,11 @@ class FolderScanner:
     """
 
     def __init__(self, session, validation, screening, folder_dir: Path,
-                 item_set_id: int, batch_folder_id: str):
+                 item_set_id: int, batch_folder_id: str,
+                 path_hits: list | None = None):
         self._session = session
+        # Shared with ScanService, which reports them once per scan.
+        self.path_hits = path_hits if path_hits is not None else []
         self._validation = validation
         self._screening = screening
         self.folder_dir = folder_dir
@@ -278,6 +303,19 @@ class FolderScanner:
             self._process_file(filepath)
         session.db.recalculate_folder_status(self.item_set_id)
 
+    def _check_path_length(self, path: Path) -> int:
+        """Excess characters of path over the limit (0 if it fits); a hit is
+        logged and recorded for the batch-level message."""
+        excess = path_too_long(path)
+        if excess:
+            self.path_hits.append(excess)
+            self._session.log(
+                f"    Path too long ({excess + constants.PATH_LEN_LIMIT} "
+                f"chars, limit {constants.PATH_LEN_LIMIT}): {path.name}",
+                "error",
+            )
+        return excess
+
     def _process_file(self, filepath: Path):
         session = self._session
         item_set_id = self.item_set_id
@@ -287,11 +325,22 @@ class FolderScanner:
         notes_parts: list = []
         repair_issues = ""
 
+        # 0. Path length. A file whose path is already too long is not
+        # screened — opening it would fail and record a misleading
+        # "Unreadable"/Reject — and is never renamed, but it still goes
+        # through name parsing and doc tracking so its doc_index stays claimed.
+        path_long = self._check_path_length(filepath)
+        if path_long:
+            notes_parts.append(PATH_LENGTH_NOTE)
+
         # 1. Format screening (cache → prescreener)
-        accepted, props = self._screening.screen(filepath)
+        if path_long:
+            accepted, props = False, {}
+        else:
+            accepted, props = self._screening.screen(filepath)
         repair_issues = join_repair_issues(props.get("repair_issues"))
         format_issues = join_format_issues(props.get("format_issues"))
-        if not accepted:
+        if not accepted and not path_long:
             session.log(f"    Format issue: {format_issues}", "warning")
 
         # A PDF is already a paginated document, so it is never a page of one:
@@ -508,7 +557,8 @@ class FolderScanner:
                     filepath=rel_path,
                     repair_issues=repair_issues,
                     ready=False,
-                    filename_issues=msg,
+                    filename_issues=FILENAME_ISSUE_SEP.join(
+                        ([PATH_LENGTH_NOTE] if path_long else []) + [msg]),
                 )
                 return
 
@@ -535,7 +585,8 @@ class FolderScanner:
                     format_issues=format_issues,
                     repair_issues=repair_issues,
                     ready=False,
-                    filename_issues=msg,
+                    filename_issues=FILENAME_ISSUE_SEP.join(
+                        ([PATH_LENGTH_NOTE] if path_long else []) + [msg]),
                     pdf_pages=props.get("pdf_pages"),
                 )
                 return
@@ -563,7 +614,7 @@ class FolderScanner:
         # Uses the document's id_slug — the same value batch_media_id above was
         # built from — so the filename and the identifier always agree, and
         # every page of a document is named for that document's place.
-        if place_ok:
+        if place_ok and not path_long:
             # The -<DT> segment is omitted while the document type is unknown;
             # the name is still fully re-parseable, so the next scan reads the
             # index back rather than minting a new one, and Assign Metadata
@@ -574,8 +625,12 @@ class FolderScanner:
                 f"{entry_suffix}-OP{place_id}"
             )
             new_name = f"{new_stem}{filepath.suffix.lower()}"
-            if new_name != filepath.name:
-                new_path = filepath.parent / new_name
+            new_path = filepath.parent / new_name
+            if new_name != filepath.name and self._check_path_length(new_path):
+                # The canonical name would not fit: keep the file as it is.
+                notes_parts.append(PATH_LENGTH_NOTE)
+                name_ready = media_ready = False
+            elif new_name != filepath.name:
                 try:
                     old_rel = rel_path
                     filepath.rename(new_path)
