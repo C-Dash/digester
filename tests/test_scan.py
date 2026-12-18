@@ -424,3 +424,37 @@ def test_failed_rename_leaves_file_not_ready(make_batch, monkeypatch):
     assert ok.ready is True and ok.name_ready is True
     assert d.db.get_batch().ready is False
     d.close()
+
+
+def test_failed_folder_rename_leaves_folder_not_ready(make_batch, monkeypatch):
+    """A folder the scanner could not rename used to be recorded as
+    name-ready under its old name."""
+    from pathlib import Path
+
+    root = make_batch("CDB260430-Test_batch")
+    folder = root / "media" / "F1-Old_Name-OF101"
+    folder.mkdir(parents=True)
+    make_tiff(folder / "Main-0001p0001-VE-OP55.tif", "RGB")
+
+    real_rename = Path.rename
+
+    def flaky_rename(self, target):
+        if self.name == "F1-Old_Name-OF101":
+            raise PermissionError("folder is in use")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", flaky_rename)
+    d = Digester(root, log=lambda *a, **k: None)
+    d.load_or_initialize()
+    d._validator = FakeValidator(folders={101: "Main St Folder"},
+                                 places={55: place_props("Main")})
+    d.scan_batch()
+
+    f = d.db.get_folder_by_item_set(101)
+    assert f.os_folder_name == "F1-Old_Name-OF101"
+    assert f.name_ready is False
+    assert "Rename failed" in f.notes
+    assert d.db.get_batch().ready is False
+    # Its media were still scanned, from the old folder.
+    assert len(d.db.get_media_for_folder(101)) == 1
+    d.close()

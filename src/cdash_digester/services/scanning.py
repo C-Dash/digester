@@ -215,6 +215,7 @@ class ScanService:
 
         # Rename folder to validated, identified form if necessary
         canonical = f"F{folder_index}-{short_slug(cdash_folder_name)}-OF{item_set_id}"
+        folder_notes = ""
         if folder_dir.name != canonical:
             new_path = folder_dir.parent / canonical
             try:
@@ -223,6 +224,10 @@ class ScanService:
                 folder_dir = new_path
             except OSError as exc:
                 session.log(f"  Rename failed: {exc}", "error")
+                # The folder keeps a name that is not its canonical one, so it
+                # is not name-ready until a rescan renames it.
+                folder_notes = f"Rename failed: {exc}"
+                name_ready = False
 
         session.db.upsert_folder(
             item_set_id=item_set_id,
@@ -230,6 +235,7 @@ class ScanService:
             os_folder_name=folder_dir.name,
             batch_folder_id=batch_folder_id,
             name_ready=name_ready,
+            notes=folder_notes,
         )
         session.db.assign_folder_index(item_set_id, folder_index)
 
