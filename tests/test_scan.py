@@ -389,3 +389,38 @@ def test_assign_caps_place_slug(scanned):
     assert d.assign_media_to_doc([mid], 62, "VE", True) is True
     name = d.db.get_media(mid).filename
     assert name.startswith(f"{_SHORT}-") and name.endswith("-VE-OP62.tif")
+
+
+def test_failed_rename_leaves_file_not_ready(make_batch, monkeypatch):
+    """A file the scanner could not rename keeps a name its batch_media_id
+    does not describe. It used to be recorded as ready regardless."""
+    from pathlib import Path
+
+    root = make_batch("CDB260430-Test_batch")
+    folder = root / "media" / "F1-Main-OF101"
+    folder.mkdir(parents=True)
+    make_tiff(folder / "Main-1-VE-OP55.tif", "RGB")       # will fail
+    make_tiff(folder / "Main-2-VE-OP55.tif", "RGB")       # renames fine
+
+    real_rename = Path.rename
+
+    def flaky_rename(self, target):
+        if self.name == "Main-1-VE-OP55.tif":
+            raise PermissionError("file is in use")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", flaky_rename)
+    d = Digester(root, log=lambda *a, **k: None)
+    d.load_or_initialize()
+    d._validator = FakeValidator(folders={101: "Main"},
+                                 places={55: place_props("Main Place")})
+    d.scan_batch()
+
+    media = {m.filename: m for m in d.db.get_media_for_folder(101)}
+    failed = media["Main-1-VE-OP55.tif"]
+    assert failed.ready is False and failed.name_ready is False
+    assert "Rename failed" in failed.filename_issues
+    ok = media["Main_Place-0002p0001-VE-OP55.tif"]
+    assert ok.ready is True and ok.name_ready is True
+    assert d.db.get_batch().ready is False
+    d.close()

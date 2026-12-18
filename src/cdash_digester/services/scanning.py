@@ -643,6 +643,10 @@ class FolderScanner:
                 except OSError as exc:
                     session.log(f"    Rename failed: {exc}", "error")
                     notes_parts.append(f"Rename failed: {exc}")
+                    # The file keeps a name its batch_media_id no longer
+                    # describes, so it is not name-ready until a rescan
+                    # renames it.
+                    name_ready = media_ready = False
 
         # 7. Register media
         session.db.insert_media(
