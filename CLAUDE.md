@@ -97,6 +97,13 @@ touches the DB or a service directly — every call goes through `Digester`.
   `<mnemonic>[-<doc_type>]-OP<place_id>`.
 - **Doc types**: 2-letter codes — VE (Exterior View), VI (Interior View), RF (Research Form), AI (Architectural Inventory), VP (Plan View), and others — defined in `cdash_objects.DOC_TYPES`
 
+- **Place not in this folder**: a place ID that is valid in CDASH but whose
+  `item_set_ids` don't include the parent folder's `OF<id>` is flagged
+  (`PLACE_FOLDER_MISMATCH_NOTE`), not name-ready, and the file is **not
+  renamed**, like an unresolved place. Its identifiers use the slug it arrived
+  with. Assign Metadata refuses such a place, including via "No Change". A
+  place that lists no item sets skips the check.
+
 ## Batch Folder Structure
 
 Actual on-disk layout (lowercase; this diagram was aspirational/stale for a

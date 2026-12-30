@@ -100,9 +100,16 @@ class AssignmentService:
         item_set_id = first.item_set_id
 
         # Reject an explicitly entered place that isn't associated with this
-        # folder in CDASH (No Change inherits a previously validated place).
-        if not place_no_change and not self._validation.place_associated_with_folder(
-                place_id, item_set_id):
+        # folder in CDASH. No Change is checked too: the scanner records a
+        # mismatched place on the document but leaves the file's name alone,
+        # and this must not rename it for that place either.
+        if place_no_change:
+            sources = media_ids[:1] if is_multi_page else media_ids
+            check_ids = {self._current_place_info(m)[0] for m in sources} - {None}
+        else:
+            check_ids = {place_id}
+        if not all(self._validation.place_associated_with_folder(p, item_set_id)
+                   for p in check_ids):
             session.log(PLACE_FOLDER_MISMATCH_NOTE, "error")
             return False
 

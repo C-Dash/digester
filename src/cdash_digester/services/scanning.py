@@ -455,15 +455,20 @@ class FolderScanner:
         # failure — truthy, so an unverified file was renamed as if canonical.
         # place_item (cdash:placeItem) is the naming value; cdash:placeName is
         # not consulted here — most places have none.
+        # in_folder: the place is real but may belong to other CDASH folders. Then
+        # either the ID or the file's location is wrong, so the file is flagged
+        # and keeps its own name rather than taking that place's.
         place_item = None
         place_ok = False
+        in_folder = False
         if place_id is not None:
             p_status, p_item = self._validation.ensure_place(place_id)
             if "Valid" in p_status:
                 place_ok = True
                 place_item = p_item or place_slug
-                if not self._validation.place_associated_with_folder(
-                        place_id, item_set_id):
+                in_folder = self._validation.place_associated_with_folder(
+                    place_id, item_set_id)
+                if not in_folder:
                     notes_parts.insert(0, PLACE_FOLDER_MISMATCH_NOTE)
                     session.log(f"    {PLACE_FOLDER_MISMATCH_NOTE}", "warning")
             else:
@@ -482,13 +487,14 @@ class FolderScanner:
         # and the rename (step 6) are both built from this one value, so they
         # cannot disagree — they used to, leaving batch_media_id describing the
         # pre-rename name until the next scan corrected it.
-        # When the place is missing or unresolved the rename is skipped, so the
-        # parsed slug is the right fallback: it still matches the filename.
+        # When the place is missing, unresolved or not in this folder the
+        # rename is skipped, so the parsed slug is the right fallback: it still
+        # matches the filename.
         # short_slug caps it at naming.SLUG_MAX_LEN for path length. Two places
         # may shorten to the same slug; names stay unique (doc_index is
         # per-folder, -OP<id> differs), and the slug-keyed inheritance above
         # only applies to names without -OP, which canonical names never are.
-        id_slug = short_slug(place_item) if place_ok else place_slug
+        id_slug = short_slug(place_item) if in_folder else place_slug
 
         # A document with no type yet is registered and named, but is never
         # name-ready: the canonical stem is still missing its -<DT> segment.
@@ -623,14 +629,15 @@ class FolderScanner:
             count=props.get("pdf_pages") or 1,
         )
 
-        # 6. Rename only when the place actually resolved. An unverifiable
-        # place leaves the file exactly as it arrived, so nothing is
-        # canonicalised on the strength of metadata we could not confirm; the
-        # next scan renames it once the place ID is corrected.
+        # 6. Rename only when the place actually resolved and belongs to this
+        # folder (in_folder implies place_ok). Any other place leaves the file
+        # exactly as it arrived, so nothing is canonicalised on the strength of
+        # metadata we could not confirm; the next scan renames it once the
+        # place ID is corrected.
         # Uses the document's id_slug — the same value batch_media_id above was
         # built from — so the filename and the identifier always agree, and
         # every page of a document is named for that document's place.
-        if place_ok and not path_long:
+        if in_folder and not path_long:
             # The -<DT> segment is omitted while the document type is unknown;
             # the name is still fully re-parseable, so the next scan reads the
             # index back rather than minting a new one, and Assign Metadata
