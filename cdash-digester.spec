@@ -27,6 +27,15 @@ _runtime = [Path(os.environ['SystemRoot'], 'System32', name) for name in
 poppler = [(f'poppler/{f.name}', str(f), 'DATA')
            for f in _poppler_files + _runtime + _licences]
 
+# exiftool.exe is only a launcher: it needs its Perl folder beside it. DATA, so
+# PyInstaller leaves Perl's DLLs alone.
+_exiftool_files = Path('.venv/Scripts/exiftool_files')
+if not list(_exiftool_files.glob('perl5*.dll')):
+    raise SystemExit(f'{_exiftool_files} is missing or incomplete.')
+exiftool = [(f'exiftool_files/{f.relative_to(_exiftool_files).as_posix()}',
+             str(f.resolve()), 'DATA')
+            for f in _exiftool_files.rglob('*') if f.is_file()]
+
 datas = [('src/cdash_digester/gui/assets', 'cdash_digester/gui/assets'),
          ('src/cdash_digester/csv_mappings', 'cdash_digester/csv_mappings')]
 binaries = [('.venv/Scripts/exiftool.exe', '.')]
@@ -73,6 +82,7 @@ coll = COLLECT(
     a.binaries,
     a.datas,
     poppler,
+    exiftool,
     strip=False,
     upx=True,
     upx_exclude=[],
