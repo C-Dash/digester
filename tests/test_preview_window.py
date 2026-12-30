@@ -1,8 +1,10 @@
 """Full-size preview: decoding, zoom, stepping, and following a rescan."""
 
+import threading
+
 import pytest
 from PIL import Image
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QObject, QPoint, Qt
 
 from cdash_digester.gui.main_window import MainWindow
 from cdash_digester.gui.preview_window import PreviewWindow, load_levels
@@ -215,3 +217,26 @@ def test_preview_action_follows_the_selection(qtbot, tmp_path):
     assert win.preview.isVisible()
     assert win.preview.current_row.media_id == 1
     _wait(qtbot, win.preview)
+
+
+def test_loading_thread_never_holds_the_window(qtbot, tmp_path, monkeypatch):
+    """Emitting a signal from the thread crashed the process when the window
+    was destroyed at that moment. Too rare to reproduce here, so check that
+    the thread is given nothing belonging to Qt."""
+    p = tmp_path / "a.tif"
+    _save(p, "red")
+    started = []
+
+    class Recorder(threading.Thread):
+        def __init__(self, target, args, **kw):
+            started.append((target, args))
+            super().__init__(target=target, args=args, **kw)
+
+    monkeypatch.setattr(threading, "Thread", Recorder)
+    win = PreviewWindow()
+    qtbot.addWidget(win)
+    win.show_media([_row(1, "a.tif")], tmp_path, 1)
+    qtbot.waitUntil(lambda: not win._loading)
+    ((target, args),) = started
+    assert not hasattr(target, "__self__")
+    assert not any(isinstance(a, QObject) for a in args)

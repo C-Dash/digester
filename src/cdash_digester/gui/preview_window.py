@@ -13,12 +13,13 @@ PDFs are not shown: they have their own pop-up.
 """
 
 import io
+import queue
 import threading
 from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QGraphicsItem, QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel,
@@ -30,6 +31,7 @@ from ..models import split_format_issues
 
 _MAX_ZOOM = 16.0
 _ZOOM_STEP = 1.25
+_POLL_MS = 15               # how often a finished load is looked for
 _SMALLEST_LEVEL = 1024      # stop halving once the long side is this small
 
 
@@ -90,6 +92,16 @@ def _signature(path: Path):
     except OSError:
         return None
     return st.st_ino, st.st_mtime_ns, st.st_size
+
+
+def _load_into(results: queue.SimpleQueue, request: int, path: Path):
+    """Background thread: load path and put the outcome in results."""
+    levels, error = None, ""
+    try:
+        levels = load_levels(path)
+    except Exception as exc:
+        error = str(exc) or type(exc).__name__
+    results.put((request, levels, error))
 
 
 # ---------------------------------------------------------------------------
@@ -215,8 +227,6 @@ class _ImageView(QGraphicsView):
 
 class PreviewWindow(QWidget):
 
-    _loaded = Signal(int, object, str)      # (request, levels or None, error)
-
     def __init__(self, parent=None):
         super().__init__(parent, Qt.Window)
         self.setWindowTitle("Preview")
@@ -272,7 +282,12 @@ class PreviewWindow(QWidget):
                 QShortcut(QKeySequence(key), self, activated=slot)
 
         self.view.zoom_changed.connect(self._update_info)
-        self._loaded.connect(self._on_loaded)
+
+        # The loading thread only ever touches this queue. Emitting a signal
+        # from it can crash the process if the window is destroyed meanwhile.
+        self._results = queue.SimpleQueue()     # (request, levels or None, error)
+        self._poll = QTimer(self, interval=_POLL_MS)
+        self._poll.timeout.connect(self._collect)
 
     @staticmethod
     def _button(text, slot, layout):
@@ -383,20 +398,17 @@ class PreviewWindow(QWidget):
         self._loading = True
         # Read the signature now: a rename or repair may have run since.
         self._shown_sig = _signature(self._path())
-        threading.Thread(target=self._load, daemon=True,
-                         args=(self._request, self._path())).start()
+        threading.Thread(target=_load_into, daemon=True,
+                         args=(self._results, self._request, self._path())).start()
+        self._poll.start()
 
-    def _load(self, request: int, path: Path):
-        """Background thread."""
-        levels, error = None, ""
+    def _collect(self):
         try:
-            levels = load_levels(path)
-        except Exception as exc:
-            error = str(exc) or type(exc).__name__
-        try:
-            self._loaded.emit(request, levels, error)
-        except RuntimeError:
-            pass                        # the window was destroyed meanwhile
+            result = self._results.get_nowait()
+        except queue.Empty:
+            return
+        self._poll.stop()
+        self._on_loaded(*result)
 
     def _on_loaded(self, request: int, levels, error: str):
         self._loading = False
