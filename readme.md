@@ -21,6 +21,8 @@ references against the live Omeka API, and exports the catalog CSVs.
   grid, and a docked console, with bidirectional selection sync.
 - **Full-size image preview** — fit / 100% / wheel zoom, stepping through the
   folder with the arrow keys. Read-only.
+- **PDF archival info** — a pop-up report on a PDF's fonts, images, page sizes
+  and security settings, from Poppler. Informational; not PDF/A validation.
 - **Metadata assignment** — group/ungroup pages into Documents, assign Place ID
   and Document Type; files are renamed to canonical form and the folder is
   re-scanned so status reflects the change.
@@ -37,6 +39,9 @@ references against the live Omeka API, and exports the catalog CSVs.
 
 - **Python 3.11+**
 - **ExifTool** on the `PATH` (used for EXIF capture-date / orientation reads).
+- **Poppler** on the `PATH` (`pdfinfo`, `pdffonts`, `pdfimages`, `pdfdetach`),
+  used by PDF Archival Info. The packaged app includes its own copy; Poppler is
+  GPL-licensed, and its licence files ship in the app's `poppler/` folder.
 - Python packages (installed via the project): PySide6, Pillow, PyMuPDF,
   requests.
 
@@ -91,6 +96,7 @@ python -m cdash_digester.exif_ex <file>        # dump all ExifTool tags
 | | Purge Validation Caches | Clear the folder/place/file caches |
 | **Folder** | Rescan Selected Folder | Re-scan just the selected folder |
 | **Media** | Preview (Space) | View the selected image full size; also double-click a thumbnail |
+| | PDF Archival Info… | Fonts, image resolution, page sizes and more for one PDF; also double-click its thumbnail |
 | | Assign Metadata… | Set Place ID / Doc Type, group or ungroup pages |
 | | Repair Selected Media | Auto-repair fixable issues on the selection |
 | **Digester** | Help / GitHub | Open the docs / source in a browser |

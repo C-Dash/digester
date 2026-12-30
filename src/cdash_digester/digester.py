@@ -37,6 +37,8 @@ from typing import Callable, List, Optional, Tuple
 
 from .cdash_objects import BatchDB
 from .naming import parse_batch_name
+from .models import split_format_issues
+from .pdf_report import build_report
 from .session import Session
 from .validator import CDASHValidator, probe as probe_api
 from .services import (
@@ -274,6 +276,15 @@ class Digester:
     def pdf_media_ids(self, media_ids: List[int]) -> List[int]:
         """Subset of media_ids that are PDFs — a PDF is always its own document."""
         return self._assignment.pdf_media_ids(media_ids)
+
+    def pdf_archival_report(self, media_id: int):
+        """A pdf_report.PdfReport for one PDF, or None if it is not in the
+        batch. Read-only. Raises pdf_report.PopplerNotFound."""
+        row = self.get_media(media_id)
+        if not row:
+            return None
+        return build_report(self.batch_path / row.filepath, row.format,
+                            split_format_issues(row.format_issues))
 
     def export_csv(self):
         """Export batch.csv, folder.csv, place.csv, document.csv, media.csv."""

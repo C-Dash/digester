@@ -151,8 +151,8 @@ class MediaTablePane(QTableView):
             return
         menu = QMenu(self)
         filename = self._model.filename_at(index.row())
-        act_open = (None if is_pdf_filename(filename)
-                    else menu.addAction("Preview"))
+        act_open = menu.addAction("PDF Archival Info…"
+                                  if is_pdf_filename(filename) else "Preview")
         act_copy = menu.addAction("Copy Cell")
         chosen = menu.exec(self.viewport().mapToGlobal(pos))
         if chosen is None:

@@ -1,5 +1,31 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
+import shutil
+from pathlib import Path
+
 from PyInstaller.utils.hooks import collect_all
+
+# Poppler, for Media > PDF Archival Info (see pdf_report.py). Taken from the
+# build machine's PATH; needs the Windows build that keeps its DLLs beside the
+# tools. Added to COLLECT as DATA in its own folder, so PyInstaller neither
+# compresses it nor mixes its DLLs with the app's own. Poppler is GPL: its
+# licence is shipped with it.
+_poppler_tools = ('pdfinfo', 'pdffonts', 'pdfimages', 'pdfdetach')
+_found = shutil.which('pdfinfo')
+if not _found:
+    raise SystemExit('Poppler not found: put its bin folder on PATH to build.')
+_poppler_bin = Path(_found).resolve().parent
+_poppler_files = [_poppler_bin / f'{t}.exe' for t in _poppler_tools]
+_poppler_files += sorted(_poppler_bin.glob('*.dll'))
+_licences = sorted(_poppler_bin.parents[1].glob('share/poppler/COPYING*'))
+if not _licences or not (_poppler_bin / 'poppler.dll').exists():
+    raise SystemExit(f'{_poppler_bin} is not a complete Poppler for Windows '
+                     '(poppler.dll or the COPYING files are missing).')
+# The Microsoft C++ runtime Poppler links to, which a clean PC may not have.
+_runtime = [Path(os.environ['SystemRoot'], 'System32', name) for name in
+            ('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')]
+poppler = [(f'poppler/{f.name}', str(f), 'DATA')
+           for f in _poppler_files + _runtime + _licences]
 
 datas = [('src/cdash_digester/gui/assets', 'cdash_digester/gui/assets'),
          ('src/cdash_digester/csv_mappings', 'cdash_digester/csv_mappings')]
@@ -46,6 +72,7 @@ coll = COLLECT(
     exe,
     a.binaries,
     a.datas,
+    poppler,
     strip=False,
     upx=True,
     upx_exclude=[],

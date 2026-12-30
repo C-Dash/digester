@@ -5,16 +5,18 @@ Self-contained QDialog subclasses with no coupling to MainWindow: they collect
 input (or show information) and expose the result as properties.
 """
 
+from html import escape
 from typing import Optional
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
     QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton,
-    QVBoxLayout,
+    QTextEdit, QVBoxLayout,
 )
 
 from .. import __build_date__, __version__
+from ..pdf_report import NOT_VALIDATION
 from ..constants import (
     DEFAULT_API_BASE, DOC_TYPES, STAGE_API_BASE, normalize_api_base,
 )
@@ -102,6 +104,58 @@ class AboutDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+
+class PdfReportDialog(QDialog):
+    """Shows a pdf_report.PdfReport. Not modal, so two can be compared."""
+
+    def __init__(self, report, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        self.setWindowTitle(f"PDF Archival Info — {report.filename}")
+        self.resize(720, 600)
+        self._report = report
+
+        layout = QVBoxLayout(self)
+        name = QLabel(report.filename)
+        name.setStyleSheet("font-weight: bold;")
+        summary = QLabel("  ·  ".join(report.summary))
+        for label in (name, summary):
+            label.setTextFormat(Qt.PlainText)    # both come from the file
+            label.setWordWrap(True)
+            layout.addWidget(label)
+
+        self._body = QTextEdit()
+        self._body.setReadOnly(True)
+        self._body.setHtml(self._html(report))
+        layout.addWidget(self._body, 1)
+
+        note = QLabel(NOT_VALIDATION)
+        note.setWordWrap(True)
+        note.setStyleSheet("color: #777;")
+        layout.addWidget(note)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        copy = buttons.addButton("Copy", QDialogButtonBox.ActionRole)
+        copy.clicked.connect(self._copy)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    @staticmethod
+    def _html(report) -> str:
+        def section(heading, lines, color=None):
+            style = f' style="color:{color}"' if color else ""
+            items = "<br>".join(escape(line) for line in lines)
+            return f"<h4>{escape(heading)}</h4><p{style}>{items}</p>"
+
+        parts = [section("Points to check", report.concerns, "#b00020")
+                 if report.concerns
+                 else section("Points to check", ["None found."])]
+        parts += [section(h, lines) for h, lines in report.sections]
+        return "".join(parts)
+
+    def _copy(self):
+        QApplication.clipboard().setText(self._report.to_text())
 
 
 class RemoteRepoDialog(QDialog):

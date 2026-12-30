@@ -16,6 +16,7 @@ src/
     repair_media.py      — repair_file()/rotate_file() + repair_reject.csv logging
     validator.py         — CDASHValidator: live Omeka-S REST lookups (folders, places)
     exiftool_util.py     — One-shot ExifTool subprocess helper (read/write tags)
+    pdf_report.py        — PDF Archival Info: runs Poppler, builds a PdfReport
     exif_ex.py           — CLI: dump all ExifTool tags for a file
     db/
       database.py        — Connection, schema, migrations, bool-aware row factory
@@ -862,3 +863,26 @@ folder in thumbnail order; wheel zooms; F fits; 1 is 100% (one image pixel per
   skips pixels when drawing a large image small.
 - **Rescans give rows new `media_id`s**, so `refresh` finds the file again by
   inode (which survives a rename), then by path (a repair replaces the file).
+
+# PDF Archival Info (December 2026)
+
+**Media > PDF Archival Info…** (one PDF selected; also the table's context menu
+and a double-click on a PDF thumbnail) shows a pop-up built by `pdf_report.py`
+from Poppler's `pdfinfo`, `pdffonts`, `pdfimages` and `pdfdetach`.
+
+- **Informational only**: it never affects ready status, and it is not PDF/A
+  validation. The profile comes from the prescreener (`cdash_media.format`) and
+  is worded "claims PDF/A-2B".
+- A tool that fails, or font output that cannot be parsed, is reported as "could
+  not be checked", never as a clean result.
+- Low resolution is raised under "Points to check" only for images covering at
+  least half the page (below 290 ppi: Poppler rounds, so 300 can read as 296).
+  The summary's lowest ppi ignores images under 1 square inch.
+- Each image is described with its bit depth (`describe_color`), such as "8-bit
+  spot color (256 shades of one ink: Black)". Poppler does not give ink names,
+  so `_ink_names` reads them with `fitz`, best effort.
+- **Packaging**: the `.spec` copies Poppler from the build machine's PATH into
+  the app's `poppler/` folder with its COPYING files (GPL). `pdf_report._tool`
+  uses that copy when frozen, and PATH otherwise.
+
+CLI: `python -m cdash_digester.pdf_report <file.pdf>`.

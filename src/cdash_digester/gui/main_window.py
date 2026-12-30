@@ -21,7 +21,9 @@ from ..constants import is_pdf_filename
 from ..digester import Digester
 from .console_window import ConsoleWindow
 from . import settings
-from .dialogs import AboutDialog, AssignDialog, RemoteRepoDialog
+from .dialogs import (
+    AboutDialog, AssignDialog, PdfReportDialog, RemoteRepoDialog,
+)
 from .folder_info_pane import FolderInfoPane
 from .folder_pane import FolderPane, folder_key
 from .media_table import MediaTablePane
@@ -48,6 +50,8 @@ class MainWindow(QMainWindow):
         # Set by _do_assign on the worker thread, shown by _after_assign on the
         # main thread (dialogs cannot be raised off the main thread).
         self._assign_error: Optional[str] = None
+        # Likewise set by _do_pdf_report and shown by _after_pdf_report.
+        self._pdf_report = None
         # media_ids of the loaded folder that Rotate applies to, resolved once
         # per folder load so selection changes don't re-hit the DB.
         self._rotatable_ids: set = set()
@@ -174,6 +178,11 @@ class MainWindow(QMainWindow):
         self._act_preview.triggered.connect(self._preview_selected)
         self._act_preview.setEnabled(False)
         media_menu.addAction(self._act_preview)
+
+        self._act_pdf_info = QAction("PDF Archival Info…", self)
+        self._act_pdf_info.triggered.connect(self._pdf_info_selected)
+        self._act_pdf_info.setEnabled(False)
+        media_menu.addAction(self._act_pdf_info)
         media_menu.addSeparator()
 
         self._act_assign = QAction("Assign Metadata…", self)
@@ -415,8 +424,33 @@ class MainWindow(QMainWindow):
     def _open_media(self, media_id: int):
         """A thumbnail was double-clicked, or opened from the table's menu."""
         row = next((r for r in self._rows if r.media_id == media_id), None)
-        if row is not None and not is_pdf_filename(row.filename):
+        if row is None:
+            return
+        if is_pdf_filename(row.filename):
+            self._show_pdf_info(media_id)
+        else:
             self.preview.show_media(self._rows, self.batch_root, media_id)
+
+    @Slot()
+    def _pdf_info_selected(self):
+        selected = self.media_table.selected_media_ids()
+        if len(selected) == 1:          # the action is disabled otherwise
+            self._open_media(selected[0])
+
+    def _show_pdf_info(self, media_id: int):
+        self._pdf_report = None
+        self._run(self._do_pdf_report, media_id,
+                  on_finish=self._after_pdf_report)
+
+    def _do_pdf_report(self, media_id: int):
+        """Worker thread: Poppler can take a while on a large PDF."""
+        self._pdf_report = self.digester.pdf_archival_report(media_id)
+
+    def _after_pdf_report(self):
+        # None when the worker failed; its error is already in the console.
+        report, self._pdf_report = self._pdf_report, None
+        if report is not None:
+            PdfReportDialog(report, self).show()
 
     @Slot()
     def _preview_selected(self):
@@ -649,8 +683,8 @@ class MainWindow(QMainWindow):
         self._sync_actions(busy)
 
     def _sync_actions(self, busy: bool = False):
-        """Re-derive the conditionally-enabled actions (CSV, Preview, Rotate
-        CW/CCW, PDF to TIFFs).
+        """Re-derive the conditionally-enabled actions (CSV, Preview, PDF
+        Archival Info, Rotate CW/CCW, PDF to TIFFs).
 
         The single place these conditions live, so they cannot drift apart.
         Everything else is blanket-gated by _set_busy; these additionally
@@ -659,7 +693,7 @@ class MainWindow(QMainWindow):
         if busy:
             for act in (self._act_csv, self._act_rotate_cw,
                         self._act_rotate_ccw, self._act_pdf_to_tiffs,
-                        self._act_preview):
+                        self._act_preview, self._act_pdf_info):
                 act.setEnabled(False)
             return
 
@@ -671,6 +705,8 @@ class MainWindow(QMainWindow):
         # DB read per id, and this runs on every selection change.
         selected = set(self.media_table.selected_media_ids())
         self._act_preview.setEnabled(bool(selected - self._all_pdf_ids))
+        self._act_pdf_info.setEnabled(
+            len(selected) == 1 and selected <= self._all_pdf_ids)
         rotatable = bool(selected & self._rotatable_ids)
         self._act_rotate_cw.setEnabled(rotatable)
         self._act_rotate_ccw.setEnabled(rotatable)
