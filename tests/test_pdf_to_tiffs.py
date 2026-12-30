@@ -359,7 +359,7 @@ def test_convertible_ids_are_only_pdfs(make_batch):
 
 def test_pdf_with_a_not_ready_name_is_not_convertible(make_batch):
     d, _ = _open_batch(make_batch, lambda f: _pdf(
-        f / "images_in_pdf-VE-OP55.pdf", [_text_page, _text_page]))
+        f / "images_in_pdf-OP55.pdf", [_text_page, _text_page]))
     (row,) = d.db.get_media_for_folder(101)
     assert not row.name_ready
     assert d.pdf_convertible_media_ids([row.media_id]) == []

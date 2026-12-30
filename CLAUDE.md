@@ -93,6 +93,8 @@ touches the DB or a service directly — every call goes through `Digester`.
 - **Capture stem** (pre-canonical, as batches arrive from the field):
   `<place_slug>-<capture_seq>[-<doc_type>][-OP<place_id>]`, parsed by
   `naming.parse_capture_name`. See "Doc Index and Name Evolution" below.
+  The number may be omitted when the place ID is present:
+  `<mnemonic>[-<doc_type>]-OP<place_id>`.
 - **Doc types**: 2-letter codes — VE (Exterior View), VI (Interior View), RF (Research Form), AI (Architectural Inventory), VP (Plan View), and others — defined in `cdash_objects.DOC_TYPES`
 
 ## Batch Folder Structure
@@ -464,7 +466,10 @@ Indices are tabulated per folder and never re-used, and gaps are never filled.
 No extra storage backs this: a full scan wipes `cdash_doc`, then rebuilds
 `folder_doc_sequence` from the filenames on disk, so **the filenames are the
 persistence**. Docs are inserted as the folder is walked, so a mint later in the
-same scan already sees every index taken earlier in it.
+same scan already sees every index taken earlier in it. The scanner also
+starts above the highest index any filename in the folder states
+(`FolderScanner.max_named_index`), so a mint cannot take the index of a
+canonical file that sorts later in the walk.
 
 One accepted hole: an index minted for a file whose rename is suppressed
 (because its place did not validate) reaches no filename, so a later scan may
@@ -494,6 +499,13 @@ The grouping rule, keyed on `place_slug` in `self.capture_runs`:
 | no `-OP<id>`, no open run | no document identity — registered untouched as "Name not in ready format" |
 
 So repeating `-OP<id>` is how a filename says "new document, same place".
+
+**Unnumbered names** (`<mnemonic>[-<DT>]-OP<id>`, e.g. `Mass_Ave-OP55`) are
+capture names with `capture_seq=None`. Each is always its own document at page
+1; it neither opens nor closes a run. With no number to anchor on, a two-letter
+token counts as a doc type only if it is in `DOC_TYPES` (`Main-St-OP55` is a
+street). A stem holding a damaged index token (`Mass_Ave-0027p-VE-OP55`) is
+still refused, so a name that states an index is never given another.
 
 - **Case 1** (`Mass_Ave-1-OP55` …): no doc type. Files are still indexed,
   registered, and renamed — to the doc-type-less form

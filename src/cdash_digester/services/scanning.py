@@ -293,6 +293,8 @@ class FolderScanner:
         # slug. A capture file that repeats -OP<id> closes the run and starts a
         # new document; one that omits it joins the open run as the next page.
         self.capture_runs: dict = {}
+        # Highest doc_index any filename in the folder already states.
+        self.max_named_index = 0
 
     def run(self):
         session = self._session
@@ -305,6 +307,11 @@ class FolderScanner:
             (f for f in self.folder_dir.iterdir() if f.is_file()),
             key=lambda f: natural_key(f.name),
         )
+        # A minted index must clear every index already on disk, including
+        # those of files later in the walk that have no cdash_doc row yet.
+        self.max_named_index = max(
+            (p["doc_index"] for f in media_files
+             if (p := parse_media_name(f.stem))), default=0)
         for filepath in media_files:
             self._process_file(filepath)
         session.db.recalculate_folder_status(self.item_set_id)
@@ -495,7 +502,8 @@ class FolderScanner:
         # document. Deferred to here so the index is drawn after place
         # validation, keeping the numbering contiguous for the common case.
         if doc_index is None:
-            doc_index = session.db.next_doc_index(item_set_id)
+            doc_index = max(session.db.next_doc_index(item_set_id),
+                            self.max_named_index + 1)
 
         # 4. Doc tracking / creation.
         # doc_index is the document's number everywhere: it is what the
@@ -540,13 +548,15 @@ class FolderScanner:
                 # document that already holds a file accepts a PDF.
                 "has_pdf":      is_pdf,
             }
-            if capture and not is_pdf:
+            if capture and capture["capture_seq"] is not None and not is_pdf:
                 # This capture file opened a document; later files with the
                 # same slug and no -OP<id> become its pages. A slug can only
                 # have one run open, so this also closes any earlier one.
                 # A PDF never opens a run — it would capture the images that
                 # follow it into a document it must not share — and never
                 # closes the one already open, which keeps grouping around it.
+                # An unnumbered name (<mnemonic>-OP<id>) is likewise always a
+                # document of its own and leaves any open run alone.
                 self.capture_runs[place_slug] = doc_index
         else:
             doc_item_id = self.doc_tracker[doc_index]["doc_item_id"]

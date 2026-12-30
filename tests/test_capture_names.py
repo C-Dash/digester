@@ -152,6 +152,66 @@ def test_a_bare_capture_name_with_no_open_run_is_not_ready(make_batch):
     d.close()
 
 
+# ------------------------------------------- unnumbered: <mnemonic>-OP<id>
+
+def test_each_unnumbered_name_is_its_own_document(make_batch):
+    d = _scan(make_batch,
+              ["Front-OP55.tif", "Porch-VE-OP55.tif"],
+              {55: place_props("Main Place")})
+
+    rows = _rows(d)
+    assert [r.filename for r in rows] == [
+        "Main_Place-0001p0001-OP55.tif",
+        "Main_Place-0002p0001-VE-OP55.tif",
+    ]
+    assert len({r.doc_item_id for r in rows}) == 2
+    assert [r.name_ready for r in rows] == [False, True]
+    assert "Needs Doc Type" in rows[0].filename_issues
+
+    first = [(r.filename, r.batch_media_id) for r in rows]
+    d.scan_batch()
+    assert [(r.filename, r.batch_media_id) for r in _rows(d)] == first
+    d.close()
+
+
+def test_unnumbered_name_does_not_open_or_join_a_run(make_batch):
+    """The numbered run and the unnumbered files stay separate documents."""
+    d = _scan(make_batch,
+              ["Main-1-VE-OP55.tif", "Main-2.tif", "Main-OP55.tif",
+               "Main-VE-OP55.tif"],
+              {55: place_props("Main Place")})
+    assert [r.filename for r in _rows(d)] == [
+        "Main_Place-0001p0001-VE-OP55.tif",
+        "Main_Place-0001p0002-VE-OP55.tif",
+        "Main_Place-0002p0001-OP55.tif",
+        "Main_Place-0003p0001-VE-OP55.tif",
+    ]
+    d.close()
+
+
+def test_unnumbered_name_with_a_bad_place_is_left_alone(make_batch):
+    d = _scan(make_batch, ["Front-VE-OP999.tif"], {})
+    (row,) = _rows(d)
+    assert row.filename == "Front-VE-OP999.tif"
+    assert row.name_ready is False
+    d.close()
+
+
+def test_minting_clears_indices_of_files_later_in_the_walk(make_batch):
+    """Able sorts before Zed, whose 0001 has no doc row yet when Able is
+    minted; taking 0001 would refuse the already-canonical file."""
+    d = _scan(make_batch,
+              ["Able-VE-OP55.tif", "Zed_Place-0001p0001-VE-OP66.tif"],
+              {55: place_props("Able Place"), 66: place_props("Zed Place")})
+    rows = _rows(d)
+    assert [r.filename for r in rows] == [
+        "Able_Place-0002p0001-VE-OP55.tif",
+        "Zed_Place-0001p0001-VE-OP66.tif",
+    ]
+    assert all(r.name_ready for r in rows)
+    d.close()
+
+
 # ----------------------------------------------- handoff to Assign Metadata
 
 def test_assign_metadata_completes_a_case_one_run(make_batch):

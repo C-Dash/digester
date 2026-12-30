@@ -1,7 +1,7 @@
 """
 CDASH name parsing and slugification.
 
-A leaf module (stdlib only), so db/, services/ and gui/ can all depend on it.
+A leaf module (stdlib and constants only), so db/, services/ and gui/ can all depend on it.
 
 Naming conventions
 ------------------
@@ -9,6 +9,7 @@ Naming conventions
   media folder : [F<index>-]<slug>-OF<item_set_id>
   media stem   : <place_slug>[-_]<doc_index>p<page_index>[-<doc_type>][-OP<place_id>]
   capture stem : <place_slug>-<capture_seq>[-<doc_type>][-OP<place_id>]
+                 <place_slug>[-<doc_type>]-OP<place_id>   (unnumbered)
 
 Each parser returns a dict of components, or None if the name is not in ready
 form — the caller treats None as "not yet canonical", not as an error.
@@ -16,6 +17,8 @@ form — the caller treats None as "not yet canonical", not as an error.
 
 import re
 from typing import Optional
+
+from .constants import DOC_TYPES
 
 # Batch folder:  CDB<YYMMDD>[a-z]?-<name>
 _BATCH_RE = re.compile(r"^CDB(?P<date>\d{6})(?P<letter>[a-z])?-(?P<name>.+)$")
@@ -56,6 +59,21 @@ _CAPTURE_RE = re.compile(
     r"(?:-(?P<doc_type>[A-Z]{2}))?(?:-OP(?P<place_id>\d+))?$",
     re.IGNORECASE,
 )
+
+# Unnumbered capture stem: <mnemonic>[-<doc_type>]-OP<place_id>
+# With no capture_seq to anchor on, -OP<id> is mandatory, and a trailing
+# two-letter token is a doc type only if it is a known one: "Main-St-OP55" is
+# a street, not a document of type ST.
+_UNNUMBERED_RE = re.compile(
+    r"^(?P<place_slug>.+?)(?:-(?P<doc_type>" + "|".join(DOC_TYPES) + r"))?"
+    r"-OP(?P<place_id>\d+)$",
+    re.IGNORECASE,
+)
+
+# A <doc_index>p<page_index> token, whole or damaged ("0027p"), inside a stem
+# that parse_media_name could not read. Such a name states an index, so it must
+# not be read as unnumbered and given a different one.
+_INDEX_TOKEN_RE = re.compile(r"[-_]\d+p\d*(?=[-_]|$)", re.IGNORECASE)
 
 # The delimiter written between place slug and doc index when the app assigns
 # a name. _MEDIA_RE above still accepts "_" so legacy names keep parsing; this
@@ -164,17 +182,22 @@ def parse_capture_name(stem: str) -> Optional[dict]:
     """Parse a pre-canonical field capture stem (no extension).
 
     Returns a dict with place_slug, capture_seq, doc_type (or None) and
-    place_id (or None), or None if the stem is not in capture form. Callers
+    place_id (or None), or None if the stem is not in capture form.
+    capture_seq is None for the unnumbered form, <mnemonic>[-<DT>]-OP<id>,
+    which always has a place_id. Callers
     must try parse_media_name first: a stem that is already indexed is not a
     capture name.
     """
     m = _CAPTURE_RE.match(stem)
+    capture_seq = int(m.group("capture_seq")) if m else None
     if not m:
-        return None
+        m = _UNNUMBERED_RE.match(stem)
+        if not m or _INDEX_TOKEN_RE.search(stem):
+            return None
     doc_type = m.group("doc_type")
     return {
         "place_slug":  m.group("place_slug"),
-        "capture_seq": int(m.group("capture_seq")),
+        "capture_seq": capture_seq,
         "doc_type":    doc_type.upper() if doc_type else None,
         "place_id":    int(m.group("place_id")) if m.group("place_id") else None,
     }

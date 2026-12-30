@@ -156,6 +156,31 @@ def test_parse_capture_name_rejects(bad):
     assert parse_capture_name(bad) is None
 
 
+@pytest.mark.parametrize("stem,slug,doc_type", [
+    ("Mass_Ave-OP55",         "Mass_Ave", None),
+    ("Mass_Ave-VE-OP55",      "Mass_Ave", "VE"),
+    ("Mass_Ave-ve-OP55",      "Mass_Ave", "VE"),
+    ("105_Spring_St-OP55",    "105_Spring_St", None),
+    ("Main-St-OP55",          "Main-St", None),     # a street, not type ST
+    ("Mass_Ave_1-OP55",       "Mass_Ave_1", None),
+])
+def test_parse_unnumbered_capture_name(stem, slug, doc_type):
+    assert parse_media_name(stem) is None
+    assert parse_capture_name(stem) == {
+        "place_slug": slug, "capture_seq": None,
+        "doc_type": doc_type, "place_id": 55,
+    }
+
+
+@pytest.mark.parametrize("bad", [
+    "Mass_Ave-VE", "-OP55", "Mass_Ave-OP",
+    "Mass_Ave-0027p-VE-OP55", "Mass_Ave-0027p0001-VEX-OP55",
+])
+def test_damaged_or_placeless_names_are_not_unnumbered_captures(bad):
+    """A name that states an index, however badly, must not be given another."""
+    assert parse_capture_name(bad) is None
+
+
 def test_indexed_stems_are_not_capture_stems():
     """A canonical stem must never be re-read as a capture name — that would
     mint a second doc index for a file that already carries one."""
