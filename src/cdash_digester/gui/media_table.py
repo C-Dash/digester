@@ -7,10 +7,12 @@ left to the Windows theme.
 Emits ``selection_changed(media_ids)`` when the user changes the selection.
 Provides ``highlight_media_ids()`` to drive selection from the thumbnail pane
 without re-emitting the signal (avoids feedback loops).
+Emits ``open_requested(media_id)`` from the context menu.
 """
 
 from typing import List
 
+from ..constants import is_pdf_filename
 from ..models import MediaWithDoc
 
 from PySide6.QtCore import (
@@ -77,6 +79,9 @@ class _MediaModel(QAbstractTableModel):
             return self._rows[row].media_id
         return -1
 
+    def filename_at(self, row: int) -> str:
+        return self._rows[row].filename or ""
+
     def row_for_media_id(self, media_id: int) -> int:
         for i, r in enumerate(self._rows):
             if r.media_id == media_id:
@@ -88,6 +93,7 @@ class MediaTablePane(QTableView):
     """Top-right pane: tabular view of media files in the selected folder."""
 
     selection_changed = Signal(list)   # list[int] of media_ids
+    open_requested = Signal(int)       # media_id
 
     def __init__(self, parent: QWidget = None):
         super().__init__(parent)
@@ -144,9 +150,17 @@ class MediaTablePane(QTableView):
         if not index.isValid():
             return
         menu = QMenu(self)
+        filename = self._model.filename_at(index.row())
+        act_open = (None if is_pdf_filename(filename)
+                    else menu.addAction("Preview"))
         act_copy = menu.addAction("Copy Cell")
-        if menu.exec(self.viewport().mapToGlobal(pos)) is act_copy:
+        chosen = menu.exec(self.viewport().mapToGlobal(pos))
+        if chosen is None:
+            return
+        if chosen is act_copy:
             self._copy_cell(index)
+        elif chosen is act_open:
+            self.open_requested.emit(self._model.media_id_at(index.row()))
 
     @staticmethod
     def _copy_cell(index):

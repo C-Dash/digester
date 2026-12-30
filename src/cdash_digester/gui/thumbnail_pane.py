@@ -8,7 +8,8 @@ Selected thumbnails get a thicker border.
 Thumbnails are rendered with Pillow for JPEG/TIFF and pymupdf for PDF.
 A blank grey rectangle is shown when rendering fails.
 
-Emits ``selection_changed(media_ids)`` when the user clicks a thumbnail.
+Emits ``selection_changed(media_ids)`` when the user clicks a thumbnail, and
+``open_requested(media_id)`` on a double-click.
 Provides ``highlight_media_ids()`` to drive selection from the media table.
 """
 
@@ -104,6 +105,7 @@ class _Thumb(QFrame):
     """One thumbnail cell with a stylesheet-based status border."""
 
     clicked = Signal(int, bool, bool)   # (media_id, ctrl_held, shift_held)
+    double_clicked = Signal(int)        # media_id
 
     def __init__(self, media_id: int, pixmap: QPixmap,
                  ready, filename: str = "", page_label: str = "",
@@ -194,6 +196,10 @@ class _Thumb(QFrame):
         self.clicked.emit(self.media_id, ctrl, shift)
         super().mousePressEvent(event)
 
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.double_clicked.emit(self.media_id)
+
 
 # ---------------------------------------------------------------------------
 # ThumbnailPane
@@ -203,6 +209,7 @@ class ThumbnailPane(QScrollArea):
     """Bottom-right pane: scrollable grid of thumbnails."""
 
     selection_changed = Signal(list)   # list[int] of media_ids
+    open_requested = Signal(int)       # media_id
 
     def __init__(self, parent: QWidget = None):
         super().__init__(parent)
@@ -247,6 +254,7 @@ class ThumbnailPane(QScrollArea):
                 widget = _Thumb(row.media_id, pm, row.ready,
                                 row.filename, page_label, badge_color)
                 widget.clicked.connect(self._on_thumb_clicked)
+                widget.double_clicked.connect(self.open_requested)
                 self._layout.addWidget(widget, i // col_count, i % col_count)
                 self._widgets[row.media_id] = widget
             except Exception as exc:

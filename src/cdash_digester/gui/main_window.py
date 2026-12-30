@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from ..constants import is_pdf_filename
 from ..digester import Digester
 from .console_window import ConsoleWindow
 from . import settings
@@ -24,6 +25,7 @@ from .dialogs import AboutDialog, AssignDialog, RemoteRepoDialog
 from .folder_info_pane import FolderInfoPane
 from .folder_pane import FolderPane, folder_key
 from .media_table import MediaTablePane
+from .preview_window import PreviewWindow
 from .thumbnail_pane import ThumbnailPane
 from .worker import Worker
 
@@ -52,6 +54,9 @@ class MainWindow(QMainWindow):
         # Same, for the PDFs that PDF to TIFFs applies to.
         self._pdf_ids: set = set()          # name-ready PDFs: convertible
         self._all_pdf_ids: set = set()      # every PDF, ready or not
+
+        # Media rows of the loaded folder, in display order.
+        self._rows: list = []
 
         self._build_ui()
         self._build_menus()
@@ -117,6 +122,12 @@ class MainWindow(QMainWindow):
             lambda _ids: self._sync_actions())
         self.folder_pane.folder_selected.connect(self._on_folder_selected)
 
+        # A child window: it stays in front of the main window and closes
+        # with it. Hidden until a file is opened.
+        self.preview = PreviewWindow(self)
+        self.thumbnail_pane.open_requested.connect(self._open_media)
+        self.media_table.open_requested.connect(self._open_media)
+
     def _build_menus(self):
         mb = self.menuBar()
 
@@ -158,6 +169,13 @@ class MainWindow(QMainWindow):
         media_menu = mb.addMenu("Media")
         # PDF to TIFFs explains itself in a tooltip when it is disabled.
         media_menu.setToolTipsVisible(True)
+        self._act_preview = QAction("Preview", self)
+        self._act_preview.setShortcut(Qt.Key_Space)
+        self._act_preview.triggered.connect(self._preview_selected)
+        self._act_preview.setEnabled(False)
+        media_menu.addAction(self._act_preview)
+        media_menu.addSeparator()
+
         self._act_assign = QAction("Assign Metadata…", self)
         self._act_assign.triggered.connect(self._assign_metadata)
         self._act_assign.setEnabled(False)
@@ -388,8 +406,26 @@ class MainWindow(QMainWindow):
                          if rows else set())
         self._all_pdf_ids = (set(self.digester.pdf_media_ids(ids))
                              if rows else set())
+        self._rows = rows
         self.media_table.load_media(rows)
         self.thumbnail_pane.load_media(rows, self.batch_root)
+        self.preview.refresh(rows, self.batch_root)
+
+    @Slot(int)
+    def _open_media(self, media_id: int):
+        """A thumbnail was double-clicked, or opened from the table's menu."""
+        row = next((r for r in self._rows if r.media_id == media_id), None)
+        if row is not None and not is_pdf_filename(row.filename):
+            self.preview.show_media(self._rows, self.batch_root, media_id)
+
+    @Slot()
+    def _preview_selected(self):
+        """Preview the first selected image."""
+        selected = set(self.media_table.selected_media_ids()) - self._all_pdf_ids
+        for row in self._rows:
+            if row.media_id in selected:
+                self._open_media(row.media_id)
+                return
 
     @Slot()
     def _assign_metadata(self):
@@ -597,6 +633,7 @@ class MainWindow(QMainWindow):
         See ``Worker`` for the full threading model.
         """
         self.folder_pane.setEnabled(not busy)
+        self.preview.set_paused(busy)
         # Choose Batch Folder is the only action that works without an open
         # batch. The rest stay dim until one is open — Choose Batch now routes
         # a failed open through a worker, so lifting the busy gate must not
@@ -612,16 +649,17 @@ class MainWindow(QMainWindow):
         self._sync_actions(busy)
 
     def _sync_actions(self, busy: bool = False):
-        """Re-derive the conditionally-enabled actions (CSV, Rotate CW/CCW,
-        PDF to TIFFs).
+        """Re-derive the conditionally-enabled actions (CSV, Preview, Rotate
+        CW/CCW, PDF to TIFFs).
 
         The single place these conditions live, so they cannot drift apart.
-        Everything else is blanket-gated by _set_busy; these two additionally
+        Everything else is blanket-gated by _set_busy; these additionally
         depend on batch-ready and selection content respectively.
         """
         if busy:
             for act in (self._act_csv, self._act_rotate_cw,
-                        self._act_rotate_ccw, self._act_pdf_to_tiffs):
+                        self._act_rotate_ccw, self._act_pdf_to_tiffs,
+                        self._act_preview):
                 act.setEnabled(False)
             return
 
@@ -632,6 +670,7 @@ class MainWindow(QMainWindow):
         # rather than re-querying per click: rotatable_media_ids() issues one
         # DB read per id, and this runs on every selection change.
         selected = set(self.media_table.selected_media_ids())
+        self._act_preview.setEnabled(bool(selected - self._all_pdf_ids))
         rotatable = bool(selected & self._rotatable_ids)
         self._act_rotate_cw.setEnabled(rotatable)
         self._act_rotate_ccw.setEnabled(rotatable)

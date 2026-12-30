@@ -33,6 +33,7 @@ src/
       folder_info_pane.py— Selected-folder detail panel
       media_table.py     — Right pane: media file table with status columns
       thumbnail_pane.py  — Thumbnail preview grid
+      preview_window.py  — Full-size, read-only image viewer
       console_window.py  — Log output window
       status_colors.py   — Shared go/no-go colour helpers
 ```
@@ -844,3 +845,20 @@ one true scan PDF (2552×3300 full-page images) was extracted page for page.
 The 107 MB, 14-page PDF converted in about 4 s.
 
 CLI: `python -m cdash_digester.repair_media <file.pdf> pdf_to_tiffs`.
+
+# Image preview (December 2026)
+
+`gui/preview_window.PreviewWindow` shows an image file at full size, read-only.
+It opens on a thumbnail double-click, the media table's context menu, or
+**Media > Preview** (Space). PDFs are skipped. Arrow keys step through the
+folder in thumbnail order; wheel zooms; F fits; 1 is 100% (one image pixel per
+*physical* screen pixel, whatever the Windows display scaling).
+
+- **No file locks.** A file is read into memory in one go and closed before
+  decoding. `_set_busy` pauses the window (`set_paused`), so nothing is read
+  while a worker may be renaming files.
+- **One decode at a time**, on a background thread; stale results are dropped.
+- **Reduced levels** (1/2, 1/4, ...) are kept with the full image because Qt
+  skips pixels when drawing a large image small.
+- **Rescans give rows new `media_id`s**, so `refresh` finds the file again by
+  inode (which survives a rename), then by path (a repair replaces the file).

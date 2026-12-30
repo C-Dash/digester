@@ -19,6 +19,8 @@ references against the live Omeka API, and exports the catalog CSVs.
   live validation of Place / Item-Set IDs against the Omeka-S REST API.
 - **Interactive triage GUI** (PySide6) — folder tree, media table, thumbnail
   grid, and a docked console, with bidirectional selection sync.
+- **Full-size image preview** — fit / 100% / wheel zoom, stepping through the
+  folder with the arrow keys. Read-only.
 - **Metadata assignment** — group/ungroup pages into Documents, assign Place ID
   and Document Type; files are renamed to canonical form and the folder is
   re-scanned so status reflects the change.
@@ -88,7 +90,8 @@ python -m cdash_digester.exif_ex <file>        # dump all ExifTool tags
 | | Write Status to Console | Print a folder/ready/reject summary |
 | | Purge Validation Caches | Clear the folder/place/file caches |
 | **Folder** | Rescan Selected Folder | Re-scan just the selected folder |
-| **Media** | Assign Metadata… | Set Place ID / Doc Type, group or ungroup pages |
+| **Media** | Preview (Space) | View the selected image full size; also double-click a thumbnail |
+| | Assign Metadata… | Set Place ID / Doc Type, group or ungroup pages |
 | | Repair Selected Media | Auto-repair fixable issues on the selection |
 | **Digester** | Help / GitHub | Open the docs / source in a browser |
 | | About… | Show version and build date |
